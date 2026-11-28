@@ -67,6 +67,10 @@ try {
                 $failed = $true
                 $bad | Select-Object -First 5 | ForEach-Object { Write-Output $_ }
             }
+            if ($ok -eq 0 -and $big -eq 0) {
+                $failed = $true
+                Write-Output "  $op produced 0 passing cases (exit $tboExit)"
+            }
             if (($out -join "`n") -cmatch 'GGML_ASSERT|Segmentation|Aborted') {
                 $failed = $true
                 Write-Output "  $op run aborted"
@@ -143,7 +147,7 @@ try {
         $compileExit = $LASTEXITCODE
         if ($compileExit -ne 0) {
             Write-Output 'mmvk-check build failed'
-            exit 1
+            $failed = $true
         } else {
             $mmvkText = Get-Content -LiteralPath $mmvkSource -Raw -ErrorAction SilentlyContinue
             $ncolsMatch = [regex]::Match([string]$mmvkText, 'MMVK_NCOLS_TYPES:\s*([A-Za-z0-9_,]+)')
@@ -187,12 +191,28 @@ try {
             $failed = $true
         } else {
             $gpuText = (@(& $completion @gpuArgs 2>$null) | ForEach-Object { [string]$_ }) -join ' '
+            $gpuExit = $LASTEXITCODE
             $cpuText = (@(& $completion @cpuArgs 2>$null) | ForEach-Object { [string]$_ }) -join ' '
+            $cpuExit = $LASTEXITCODE
+            if ($gpuExit -ne 0) {
+                Write-Output "  GPU llama-completion exited $gpuExit"
+                $failed = $true
+            }
+            if ($cpuExit -ne 0) {
+                Write-Output "  CPU llama-completion exited $cpuExit"
+                $failed = $true
+            }
+            $gpuText = ($gpuText -replace '\s+', ' ').Trim()
+            $cpuText = ($cpuText -replace '\s+', ' ').Trim()
             Write-Output "gpu: $gpuText"
             Write-Output "cpu: $cpuText"
             $gpuRemainder = ([regex]::new([regex]::Escape($prompt))).Replace($gpuText, '', 1).Replace(' ', '')
             if ([string]::IsNullOrWhiteSpace($gpuRemainder)) {
                 Write-Output '  no GPU text (does the model fit? try a smaller -c / -ub)'
+                $failed = $true
+            }
+            if ($gpuText -cne $cpuText) {
+                Write-Output '  GPU and CPU greedy outputs differ'
                 $failed = $true
             }
         }

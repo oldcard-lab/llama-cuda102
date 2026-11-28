@@ -23,6 +23,9 @@ for op in $ops; do
   big=$(echo "$out" | grep -ciE 'failed to allocate|out of memory')
   echo "$op: OK=$ok FAIL=$bad (cases too big for this card's memory: $big)"
   [ "$bad" -eq 0 ] || { fail=1; echo "$out" | grep -E ': FAIL$' | head -5; }
+  if [ "$ok" -eq 0 ] && [ "$big" -eq 0 ]; then
+    fail=1; echo "  $op produced 0 passing cases"
+  fi
   echo "$out" | grep -qE 'GGML_ASSERT|Segmentation|Aborted' && { fail=1; echo "  $op run aborted"; }
 done
 echo "   (a tiny q4_1 / q5_1 MUL_MAT case occasionally fails by a hair with random inputs on any build; rerun it)"
@@ -43,10 +46,17 @@ done
 if [ -n "${MODEL:-}" ]; then
   echo "== 3. model: $MODEL"
   P="The three primary colors are"
-  g=$("$B/llama-completion" -m "$MODEL" -p "$P" -n 32 --temp 0 -c 1024 -ub 128 -ngl 99 -fa off -no-cnv 2>/dev/null | tr '\n' ' ')
-  c=$("$B/llama-completion" -m "$MODEL" -p "$P" -n 32 --temp 0 -c 1024 -ngl 0 -fa off -no-cnv 2>/dev/null | tr '\n' ' ')
+  g=$("$B/llama-completion" -m "$MODEL" -p "$P" -n 32 --temp 0 -c 1024 -ub 128 -ngl 99 -fa off -no-cnv 2>/dev/null); grc=$?
+  c=$("$B/llama-completion" -m "$MODEL" -p "$P" -n 32 --temp 0 -c 1024 -ngl 0 -fa off -no-cnv 2>/dev/null); crc=$?
+  [ "$grc" -eq 0 ] || { fail=1; echo "  GPU llama-completion exited $grc"; }
+  [ "$crc" -eq 0 ] || { fail=1; echo "  CPU llama-completion exited $crc"; }
+  g=$(printf '%s\n' "$g" | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')
+  c=$(printf '%s\n' "$c" | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')
   echo "gpu: $g"; echo "cpu: $c"
   [ -n "$(echo "$g" | sed "s/$P//" | tr -d ' ')" ] || { echo "  no GPU text (does the model fit? try a smaller -c / -ub)"; fail=1; }
+  if [ "$g" != "$c" ]; then
+    fail=1; echo "  GPU and CPU greedy outputs differ"
+  fi
   "$B/llama-bench" -m "$MODEL" -ngl 99 -fa 0 -ub 128 -p 128 -n 64 -r 2 2>&1 | grep -E 'pp128|tg64'
 fi
 
