@@ -5,9 +5,19 @@ cards. One repository per toolchain: this one covers cards that need CUDA 10.2.
 
 Before porting a kernel to another card, check its [hardware and toolchain constraints](docs/ARCH-CONSTRAINTS.md).
 
-A patch series for [llama.cpp](https://github.com/ggml-org/llama.cpp) that runs its CUDA backend on Kepler GPUs
-with compute capability 3.0 (GeForce GTX 600 / 700 series cards such as the GTX 650 Ti, 660, 670, 680, 760, 770),
-plus Kepler-tuned kernels that make small language models, speech and vision models practical on a 1-2 GB card.
+This patch series runs the [llama.cpp](https://github.com/ggml-org/llama.cpp) CUDA backend on Kepler GPUs
+with compute capability 3.0. It includes kernels for language, speech and vision models.
+
+## Tested on
+
+| Graphics card | Operating system | Test result |
+| --- | --- | --- |
+| **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Inference verified on both.** The card passed the CUDA correctness tests and ran model benchmarks. [Results](docs/RESULTS.md) |
+| **GeForce GTX 680** (2 GB) | Linux | **Inference unverified.** The test system showed PCIe errors at idle. Testing stopped before model inference. |
+
+See [Other cards](#other-cards) for models grouped by compute capability.
+
+## What this build adds
 
 Current CUDA releases dropped Kepler long ago. This series builds llama.cpp's CUDA backend with the last toolkit
 that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the old-GPU CUDA port by 6uO (see
@@ -29,7 +39,7 @@ transcribes an 11 s clip in about 2.6 s; YOLOv3-tiny runs at 26.8 frames/s.
 
 ## Requirements
 
-- An NVIDIA GPU with compute capability 3.0 (see "Tested on" below).
+- An NVIDIA GPU with compute capability 3.0 (see [Tested on](#tested-on)).
 - Linux x86-64 with the NVIDIA **470** driver (the last branch that supports Kepler); see "Driver setup" below.
   Tested on Ubuntu 26.04 (kernel 7.0) with 470.256.02 built as a DKMS module.
 - The **CUDA 10.2 toolkit** (toolkit only; do not install its bundled 440 driver): `scripts/install-cuda-10.2.sh`
@@ -144,12 +154,11 @@ llama-cli    -m Qwen3-1.7B-Q3_K_S.gguf  -ngl 99 -fa off -c 1024 -ub 32
   `mmgk` for all `N >= 2`; `pad`/`chunk` select the legacy cuBLAS path; `cublas`/`off` select stock cuBLAS),
   `GGML_CUDA_KEPLER_IM2COL=off` restores the stock im2col path; `GGML_CUDA_KEPLER_TRACE=1` prints which kernel ran.
 
-## Tested on
+## Other cards
 
 | Card | Compute capability | Status |
 |---|---|---|
-| GeForce GTX 650 Ti (GK106, 1 GB) | 3.0 | Tested: Linux (Ubuntu 26.04, driver 470.256.02) and Windows 11 x64 (driver 456.71 WDDM) |
-| Other sm_30 cards (GTX 660 / 670 / 680 / 760 / 770, ...) | 3.0 | Should work, untested |
+| Other Kepler sm_30 cards (including GTX 660, 670, 760 and 770) | 3.0 | Targeted by this build. Inference unverified. |
 | GTX 780 / Titan, GT 710 / 730 (GK208), Tesla K20 / K40 | 3.5 | Not built for yet (CUDA 10.2 supports it; untested) |
 | Tesla K80 | 3.7 | Not targeted |
 | Maxwell (GTX 750 Ti, 900 series) | 5.0 / 5.2 | Not built for yet (CUDA 10.2 supports it; untested) |
@@ -165,7 +174,7 @@ Reports from other cards are welcome as issues. For sm_35 / sm_37 today, see
   Linux via `GGML_CUDA_KEPLER_GRAPHS=1`); batched graphs that invoke cuBLAS 10.2 skip graph capture because cuBLAS
   versions before 11.2 lack `cublasSetWorkspace`.
 - The Kepler kernels and the prompt path only run below compute capability 5.0. The compatibility port (patches
-  0001-0002) targets old CUDA toolkits and old GPUs; it has been tested only on the GTX 650 Ti, so this build is not
+  0001-0002) targets old CUDA toolkits and old GPUs; its inference results come from the GTX 650 Ti, so this build is not
   meant for newer cards.
 
 ## Credits
