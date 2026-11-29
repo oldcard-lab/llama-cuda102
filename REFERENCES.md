@@ -40,3 +40,7 @@ per-row checker for the Kepler matrix-vector path.
 For an A/B run, use the same GGUF digest, build settings, driver, prompt, and context. Alternate candidate and
 baseline runs after warm-up. Save the individual timings and report their spread alongside the median. Record
 the exact graph setting. Report both first-request latency and warmed timing when measuring user-visible latency.
+
+## GTX 650 Ti prompt dispatch, 2026-11-29
+
+The measured N=32, 33 and 64 trial captured fused kernel names, padded SGEMM dimensions, post-decode free memory and last-token logits. CPU-reference NMSE exceeded 1e-3 at 32 and 64 across all modes. A disposable half-scale tile failed the positive 33-token case. [Method, observations and reproduction commands](docs/PROMPT-DISPATCH.md).

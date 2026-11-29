@@ -1,0 +1,868 @@
+{
+  "gpu": "NVIDIA GeForce GTX 650 Ti, 0x11C610DE, 470.256.02, 981 MiB",
+  "graph_build": "OFF",
+  "model": "LFM2.5-350M-Q4_K_M.gguf",
+  "model_sha256": "7e6f72643caafc9a68256686638c4d7916f2cec76d1df478d4c3ddcd95a6aed4",
+  "probe_sha256": "045562ea18fa409aa3e42f708eb44ff82fd7e1f6f0ec16d891e1b55d0cfe8fb0",
+  "cases": {
+    "auto-32": {
+      "trace": {
+        "mmgk": [
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=1024 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=1024 k=4608 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=3072 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=4608 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=512 k=1024 n=32",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled32 m=1024 k=4608 n=32",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled32 m=512 k=1024 n=32"
+        ],
+        "sgemm_mnk": {}
+      },
+      "free_bytes_after_first": 687669248,
+      "cpu_reference": {
+        "nmse": 0.0011614285616022787,
+        "max_abs": 0.5795078873634338,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        163.247979,
+        163.360406,
+        163.367207,
+        163.385222,
+        163.032932,
+        163.002331,
+        162.811681,
+        162.91934,
+        163.564393
+      ],
+      "cold_ms": [
+        243.018632,
+        245.281087,
+        245.208599
+      ],
+      "free_bytes": [
+        687669248,
+        687669248,
+        687669248
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 163.247979
+    },
+    "gemm-32": {
+      "trace": {
+        "mmgk": [
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=1024 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=1024 k=4608 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=3072 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=4608 k=1024 n=32",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled32 m=512 k=1024 n=32",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled32 m=1024 k=4608 n=32",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled32 m=512 k=1024 n=32"
+        ],
+        "sgemm_mnk": {}
+      },
+      "free_bytes_after_first": 687669248,
+      "cpu_reference": {
+        "nmse": 0.0011614285616022787,
+        "max_abs": 0.5795078873634338,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        163.181167,
+        161.502427,
+        162.361328,
+        162.731954,
+        163.520154,
+        163.293244,
+        163.389367,
+        162.652599,
+        162.825224
+      ],
+      "cold_ms": [
+        244.214682,
+        244.816925,
+        245.304774
+      ],
+      "free_bytes": [
+        687669248,
+        687669248,
+        687669248
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011614285616022787,
+            "max_abs": 0.5795078873634338,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.3507731101262927e-10,
+            "max_abs": 0.00042247772216796875,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 162.825224
+    },
+    "pad-32": {
+      "trace": {
+        "mmgk": [],
+        "sgemm_mnk": {
+          "m=512,n=96,k=1024": 386,
+          "m=512,n=96,k=4608": 15,
+          "m=398,n=96,k=4608": 15,
+          "m=114,n=96,k=4608": 15
+        }
+      },
+      "free_bytes_after_first": 675479552,
+      "cpu_reference": {
+        "nmse": 0.0011615183324586724,
+        "max_abs": 0.5794932842254639,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        214.619207,
+        214.279742,
+        214.709348,
+        214.590857,
+        214.243867,
+        214.717317,
+        214.427567,
+        214.566598,
+        215.145868
+      ],
+      "cold_ms": [
+        298.166857,
+        297.280744,
+        297.283038
+      ],
+      "free_bytes": [
+        675479552,
+        675479552,
+        675479552
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0011615183324586724,
+            "max_abs": 0.5794932842254639,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011615183324586724,
+            "max_abs": 0.5794932842254639,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0011615183324586724,
+            "max_abs": 0.5794932842254639,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 214.590857
+    },
+    "auto-33": {
+      "trace": {
+        "mmgk": [],
+        "sgemm_mnk": {
+          "m=512,n=96,k=1024": 386,
+          "m=512,n=96,k=4608": 15,
+          "m=398,n=96,k=4608": 15,
+          "m=114,n=96,k=4608": 15
+        }
+      },
+      "free_bytes_after_first": 675479552,
+      "cpu_reference": {
+        "nmse": 0.0008768539344397987,
+        "max_abs": 0.4707934856414795,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        215.862684,
+        215.4253,
+        215.603183,
+        215.467006,
+        215.380187,
+        215.452755,
+        215.515219,
+        215.299249,
+        215.564213
+      ],
+      "cold_ms": [
+        298.892807,
+        298.186192,
+        298.31234
+      ],
+      "free_bytes": [
+        675479552,
+        675479552,
+        675479552
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        }
+      ],
+      "median_warm_ms": 215.467006
+    },
+    "gemm-33": {
+      "trace": {
+        "mmgk": [
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=1024 k=1024 n=33",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=1024 k=4608 n=33",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=3072 k=1024 n=33",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=4608 k=1024 n=33",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=512 k=1024 n=33",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled64 m=1024 k=4608 n=33",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled64 m=512 k=1024 n=33"
+        ],
+        "sgemm_mnk": {}
+      },
+      "free_bytes_after_first": 687669248,
+      "cpu_reference": {
+        "nmse": 0.0008768294945625956,
+        "max_abs": 0.4708290100097656,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        249.31552,
+        249.28814,
+        249.248562,
+        249.339689,
+        249.215107,
+        249.24606,
+        249.183748,
+        249.16851,
+        249.248
+      ],
+      "cold_ms": [
+        331.016371,
+        330.852452,
+        330.44656
+      ],
+      "free_bytes": [
+        687669248,
+        687669248,
+        687669248
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0008768294945625956,
+            "max_abs": 0.4708290100097656,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.1252497615549443e-10,
+            "max_abs": 0.0004010200500488281,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768294945625956,
+            "max_abs": 0.4708290100097656,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.1252497615549443e-10,
+            "max_abs": 0.0004010200500488281,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768294945625956,
+            "max_abs": 0.4708290100097656,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 2.1252497615549443e-10,
+            "max_abs": 0.0004010200500488281,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        }
+      ],
+      "median_warm_ms": 249.248
+    },
+    "pad-33": {
+      "trace": {
+        "mmgk": [],
+        "sgemm_mnk": {
+          "m=512,n=96,k=1024": 386,
+          "m=512,n=96,k=4608": 15,
+          "m=398,n=96,k=4608": 15,
+          "m=114,n=96,k=4608": 15
+        }
+      },
+      "free_bytes_after_first": 675479552,
+      "cpu_reference": {
+        "nmse": 0.0008768539344397987,
+        "max_abs": 0.4707934856414795,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        215.485486,
+        215.517696,
+        215.54792,
+        215.444651,
+        215.56755,
+        215.627102,
+        215.520503,
+        215.502921,
+        215.468923
+      ],
+      "cold_ms": [
+        297.889565,
+        298.329941,
+        298.266649
+      ],
+      "free_bytes": [
+        675479552,
+        675479552,
+        675479552
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        },
+        {
+          "cpu": {
+            "nmse": 0.0008768539344397987,
+            "max_abs": 0.4707934856414795,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": true
+        }
+      ],
+      "median_warm_ms": 215.517696
+    },
+    "auto-64": {
+      "trace": {
+        "mmgk": [],
+        "sgemm_mnk": {
+          "m=512,n=96,k=1024": 386,
+          "m=512,n=96,k=4608": 15,
+          "m=398,n=96,k=4608": 15,
+          "m=114,n=96,k=4608": 15
+        }
+      },
+      "free_bytes_after_first": 675479552,
+      "cpu_reference": {
+        "nmse": 0.0010506051701259006,
+        "max_abs": 0.5237729549407959,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        220.900945,
+        220.62937,
+        220.687399,
+        220.992363,
+        220.951176,
+        220.821829,
+        220.649893,
+        220.490319,
+        220.611693
+      ],
+      "cold_ms": [
+        303.541849,
+        304.069322,
+        302.853067
+      ],
+      "free_bytes": [
+        675479552,
+        675479552,
+        675479552
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 220.687399
+    },
+    "gemm-64": {
+      "trace": {
+        "mmgk": [
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=1024 k=1024 n=64",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=1024 k=4608 n=64",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=3072 k=1024 n=64",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=4608 k=1024 n=64",
+          "KEPLER_TRACE type=q4_K kernel=mmgk_tiled64 m=512 k=1024 n=64",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled64 m=1024 k=4608 n=64",
+          "KEPLER_TRACE type=q6_K kernel=mmgk_tiled64 m=512 k=1024 n=64"
+        ],
+        "sgemm_mnk": {}
+      },
+      "free_bytes_after_first": 687669248,
+      "cpu_reference": {
+        "nmse": 0.001050603782495011,
+        "max_abs": 0.523784875869751,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        277.51016,
+        277.467,
+        277.492719,
+        277.484991,
+        277.48113,
+        277.406431,
+        277.602413,
+        277.526225,
+        277.505332
+      ],
+      "cold_ms": [
+        359.060238,
+        358.946649,
+        358.886672
+      ],
+      "free_bytes": [
+        687669248,
+        687669248,
+        687669248
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.001050603782495011,
+            "max_abs": 0.523784875869751,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 4.948303531105721e-11,
+            "max_abs": 0.00015687942504882812,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.001050603782495011,
+            "max_abs": 0.523784875869751,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 4.948303531105721e-11,
+            "max_abs": 0.00015687942504882812,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.001050603782495011,
+            "max_abs": 0.523784875869751,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 4.948303531105721e-11,
+            "max_abs": 0.00015687942504882812,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 277.492719
+    },
+    "pad-64": {
+      "trace": {
+        "mmgk": [],
+        "sgemm_mnk": {
+          "m=512,n=96,k=1024": 386,
+          "m=512,n=96,k=4608": 15,
+          "m=398,n=96,k=4608": 15,
+          "m=114,n=96,k=4608": 15
+        }
+      },
+      "free_bytes_after_first": 675479552,
+      "cpu_reference": {
+        "nmse": 0.0010506051701259006,
+        "max_abs": 0.5237729549407959,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "warm_ms": [
+        220.676828,
+        220.634191,
+        220.797408,
+        220.872027,
+        220.458139,
+        220.588371,
+        220.555121,
+        220.636936,
+        220.54877
+      ],
+      "cold_ms": [
+        303.610883,
+        303.628587,
+        303.79182
+      ],
+      "free_bytes": [
+        675479552,
+        675479552,
+        675479552
+      ],
+      "timed_checks": [
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        },
+        {
+          "cpu": {
+            "nmse": 0.0010506051701259006,
+            "max_abs": 0.5237729549407959,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "pad": {
+            "nmse": 0.0,
+            "max_abs": 0.0,
+            "reference_top1": 32635,
+            "top1": 32635,
+            "count": 65536
+          },
+          "passed": false
+        }
+      ],
+      "median_warm_ms": 220.634191
+    }
+  },
+  "passed": false
+}
