@@ -1,0 +1,144 @@
+{
+  "model": "LFM2.5-350M-Q4_K_M.gguf",
+  "model_sha256": "7e6f72643caafc9a68256686638c4d7916f2cec76d1df478d4c3ddcd95a6aed4",
+  "expanded_sha256": "6a8eb1b7667bd9718508b5d2052003023d95a714a7a8842aad1c297fb6353179",
+  "expanded_tensor_types": {
+    "f32": 148
+  },
+  "backend_sha256": "516e707d99394dc59fc463b159392374eb5e8c5981eea145edd23f393740fa96",
+  "metric": "sum((observed-reference)^2) / sum(reference^2) over last-token logits",
+  "cases": {
+    "32": {
+      "auto_vs_quant": {
+        "nmse": 0.0011614285616022787,
+        "max_abs": 0.5795078873634338,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "auto_vs_float": {
+        "nmse": 2.751177501356569E-10,
+        "max_abs": 0.0003199577331542969,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "quant_vs_float": {
+        "nmse": 0.0011529440831297049,
+        "max_abs": 0.5795273780822754,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_quant": {
+        "nmse": 0.0013930867245259295,
+        "max_abs": 0.6461763381958008,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_float": {
+        "nmse": 7.450181768135279E-05,
+        "max_abs": 0.13429784774780273,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_auto": {
+        "nmse": 7.445932570319384E-05,
+        "max_abs": 0.13431954383850098,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      }
+    },
+    "33": {
+      "auto_vs_quant": {
+        "nmse": 0.0008768539344397987,
+        "max_abs": 0.4707934856414795,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "auto_vs_float": {
+        "nmse": 1.0973270613086316E-10,
+        "max_abs": 0.000179290771484375,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "quant_vs_float": {
+        "nmse": 0.0008753531381537479,
+        "max_abs": 0.47075724601745605,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_quant": {
+        "nmse": 0.0009292222588793074,
+        "max_abs": 0.48743343353271484,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_float": {
+        "nmse": 3.080956467317087E-05,
+        "max_abs": 0.08534431457519531,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_auto": {
+        "nmse": 3.08023339117127E-05,
+        "max_abs": 0.08531379699707031,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      }
+    },
+    "64": {
+      "auto_vs_quant": {
+        "nmse": 0.0010506051701259006,
+        "max_abs": 0.5237729549407959,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "auto_vs_float": {
+        "nmse": 3.88888456491548E-11,
+        "max_abs": 0.00010716915130615234,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "quant_vs_float": {
+        "nmse": 0.0010599914718919508,
+        "max_abs": 0.5237786769866943,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_quant": {
+        "nmse": 0.0010923793310440688,
+        "max_abs": 0.5342962741851807,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_float": {
+        "nmse": 2.8310003323514503E-05,
+        "max_abs": 0.0956375002861023,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      },
+      "switches-off_vs_auto": {
+        "nmse": 2.831196130449787E-05,
+        "max_abs": 0.09560036659240723,
+        "reference_top1": 32635,
+        "top1": 32635,
+        "count": 65536
+      }
+    }
+  }
+}

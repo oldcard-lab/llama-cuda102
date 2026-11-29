@@ -44,3 +44,9 @@ the exact graph setting. Report both first-request latency and warmed timing whe
 ## GTX 650 Ti prompt dispatch, 2026-11-29
 
 The measured N=32, 33 and 64 trial captured fused kernel names, padded SGEMM dimensions, post-decode free memory and last-token logits. CPU-reference NMSE exceeded 1e-3 at 32 and 64 across all modes. A disposable half-scale tile failed the positive 33-token case. [Method, observations and reproduction commands](docs/PROMPT-DISPATCH.md).
+
+## GTX 650 Ti development checks, 2026-11-29
+
+The opt-in build check reproduced the prompt crossover in 81 warmed measurements. Across all three prompt lengths, automatic CUDA dispatch differed from a CPU run using the same weights expanded to F32 by at most 2.76e-10 NMSE. The quantized CPU path independently reproduced the size of the parity failure at 32 and 64. [Build-check evidence](docs/prompt-build-check/summary.json) · [CPU control](docs/prompt-reference-control.json).
+
+Across six single-token matrix-vector workloads, tuned dispatch ran 1.69–2.89 times as fast as stock CUDA. The median same-device read-plus-write copy bandwidth was 71.29 GB/s. A deliberately corrupted row failed the FP64 checker on the card. [Decode experiment](docs/DECODE-MATVEC.md) · [Timing groups](docs/decode-matvec-650ti.tsv).

@@ -46,8 +46,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("model", "probe", "out", "cmake-cache"):
         parser.add_argument("--" + arg, required=True, type=Path)
+    parser.add_argument("--backend-library", type=Path,
+                        help="candidate CUDA library verified by the build-tree launcher")
+    parser.add_argument("--cuobjdump", type=Path, help="CUDA 10.2 tool for the candidate cubin")
     args = parser.parse_args()
+    if args.cuobjdump and not args.backend_library:
+        parser.error("--cuobjdump requires --backend-library")
     args.out.mkdir(parents=True, exist_ok=False)
+    report = {"cases": {}}
+    try:
+        return measure(args, report)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        report.update(passed=False, error=str(exc))
+        (args.out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(f"Prompt check incomplete: {exc}", file=sys.stderr)
+        return 2
+
+
+def measure(args, report):
     model = args.model.resolve()
     graphs = re.search(r"(?m)^GGML_CUDA_GRAPHS:BOOL=(.+)$", args.cmake_cache.read_text())
     if not graphs:
@@ -61,9 +77,24 @@ def main():
         if key.startswith(("GGML_CUDA_KEPLER_", "CUBLAS_LOG")):
             del env[key]
     modes = ["auto", "gemm", "pad"]
-    report = {"gpu": smi, "graph_build": graphs[1], "model": model.name,
-              "model_sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
-              "probe_sha256": hashlib.sha256(args.probe.read_bytes()).hexdigest(), "cases": {}}
+    report.update(gpu=smi, graph_build=graphs[1], model=model.name,
+                  model_sha256=hashlib.sha256(model.read_bytes()).hexdigest(),
+                  probe_sha256=hashlib.sha256(args.probe.read_bytes()).hexdigest())
+    report["cmake_cache_sha256"] = hashlib.sha256(args.cmake_cache.read_bytes()).hexdigest()
+    if args.backend_library:
+        report["backend_sha256"] = hashlib.sha256(args.backend_library.read_bytes()).hexdigest()
+    if args.cuobjdump:
+        resources = subprocess.check_output([args.cuobjdump, "--gpu-architecture", "sm_30",
+                                             "--dump-resource-usage", args.backend_library],
+                                            text=True, timeout=60)
+        (args.out / "sm30-resources.txt").write_text(resources)
+        tiles = re.findall(r"Function (\S*mmgk_tiled64x(?:32|64)\S*):\s+"
+                           r"REG:(\d+) STACK:(\d+) SHARED:(\d+) LOCAL:(\d+)", resources)
+        if not tiles:
+            raise ValueError("no compiled Kepler prompt tile resource records")
+        report["tile_resources"] = {
+            name: dict(registers=int(reg), stack_bytes=int(stack), shared_bytes=int(shared),
+                       local_bytes=int(local)) for name, reg, stack, shared, local in tiles}
 
     def run(label, mode, n, repeats, trace=False):
         prefix = args.out / label
@@ -85,7 +116,10 @@ def main():
         offload = re.search(r"offloaded (\d+)/(\d+) layers to GPU", err)
         if not offload or offload[1] != offload[2] or int(offload[1]) < 1:
             raise ValueError(f"full GPU offload unverified for {label}")
-        free = int(re.search(r"(?m)^free_bytes (\d+) total_bytes \d+$", output)[1])
+        memory = re.search(r"(?m)^free_bytes (\d+) total_bytes \d+$", output)
+        if not memory:
+            raise ValueError(f"missing post-decode memory measurement for {label}")
+        free = int(memory[1])
         return logits, samples, free, traces(err) if trace else None
 
     passed = True
@@ -93,6 +127,12 @@ def main():
         cpu = run(f"cpu-{n}", "cpu", n, 0)
         for mode in modes:
             logits, _, free, paths = run(f"trace-{mode}-{n}", mode, n, 0, trace=True)
+            fused = any(line.endswith(f" n={n}") for line in paths["mmgk"])
+            padded = any(",n=96," in shape for shape in paths["sgemm_mnk"])
+            if mode == "gemm" and not fused:
+                raise ValueError(f"forced GEMM missing for logical N={n}")
+            if mode == "pad" and not padded:
+                raise ValueError(f"padded SGEMM missing for logical N={n}")
             if not (paths["mmgk"] or paths["sgemm_mnk"]):
                 raise ValueError(f"no prompt dispatch observed for {mode} N={n}")
             report["cases"][f"{mode}-{n}"] = {"trace": paths, "free_bytes_after_first": free,

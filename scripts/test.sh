@@ -6,12 +6,51 @@
 #      (NaN-poisoned output, bitwise repeat, every row within 2e-5), plain and weights-buffer mode.
 #   3. Optional: if MODEL=<path to a .gguf> is set, greedy text on the GPU vs the CPU, and llama-bench speed.
 # Usage: scripts/test.sh [WORK_DIR] [CUDA_DIR]      (same arguments as build.sh)
+#   scripts/test.sh --prompt-dispatch [WORK_DIR] [CUDA_DIR]
+#      with MODEL=<path to a .gguf> and RESULTS_DIR=<new output directory> set:
+#      run ONLY the prompt benchmark (scripts/bench-prompt-dispatch.py) against
+#      this build; the exit status is the benchmark's.
 # Exit status 0 only if every check passed.
 set -u
-WORK=${1:-work}; CUDA_DIR=${2:-$HOME/cuda-10.2}; V=${CLANG_VERSION:-22}
-HERE=$(cd "$(dirname "$0")/.." && pwd)
-SRC=$(cd "$WORK/llama.cpp" && pwd); B=$SRC/build/bin
+HERE=$(cd "$(dirname "$0")/.." && pwd); V=${CLANG_VERSION:-22}
 strip() { sed -r 's/\x1b\[[0-9;]*m//g'; }
+
+if [ "${1:-}" = "--prompt-dispatch" ]; then
+  shift   # the flag precedes the same [WORK_DIR] [CUDA_DIR] arguments as below
+  set -e
+  : "${MODEL:?--prompt-dispatch needs MODEL=<path to GGUF>}"
+  : "${RESULTS_DIR:?--prompt-dispatch needs RESULTS_DIR=<new output directory>}"
+  SRC=$(cd "${1:-work}/llama.cpp" && pwd -P)
+  CUDA_DIR=$(cd "${2:-$HOME/cuda-10.2}" && pwd -P)
+  B=$SRC/build/bin
+  [ -f "$MODEL" ] || { echo "Missing model: $MODEL" >&2; exit 2; }
+  [ -f "$SRC/build/CMakeCache.txt" ] && [ -x "$CUDA_DIR/bin/cuobjdump" ] || { echo "Missing candidate cache or CUDA cuobjdump" >&2; exit 2; }
+
+  # Keep the measured probe alongside its trace and timing files.
+  mkdir -p -- "$(dirname -- "$RESULTS_DIR")"
+  mkdir -- "$RESULTS_DIR"
+  PROBE="$RESULTS_DIR/prompt-dispatch"
+  unset LD_PRELOAD GGML_BACKEND_PATH
+  export LD_LIBRARY_PATH="$B:$CUDA_DIR/lib64"
+  "clang++-$V" -O2 -std=c++17 "$HERE/tools/prompt-dispatch.cpp" -I"$SRC/include" -I"$SRC/ggml/include" \
+    -L"$B" -Wl,--no-as-needed -lllama -lggml -lggml-base -lggml-cpu -lggml-cuda \
+    -Wl,-rpath-link,"$B" -Wl,-rpath-link,"$CUDA_DIR/lib64" -o "$PROBE"
+  links=$(ldd "$PROBE")
+  for name in llama ggml ggml-base ggml-cpu ggml-cuda; do
+    resolved=$(sed -nE "s|^[[:space:]]*lib$name\\.so[^[:space:]]* => (.*) \\(0x[[:xdigit:]]+\\)$|\\1|p" <<< "$links")
+    if ! [[ "$resolved" -ef "$B/lib$name.so" ]]; then
+      echo "Unexpected lib$name resolution: $resolved" >&2
+      exit 2
+    fi
+  done
+
+  exec python3 "$HERE/scripts/bench-prompt-dispatch.py" \
+    --model "$MODEL" --probe "$PROBE" --out "$RESULTS_DIR/run" --cmake-cache "$SRC/build/CMakeCache.txt" \
+    --backend-library "$B/libggml-cuda.so" --cuobjdump "$CUDA_DIR/bin/cuobjdump"
+fi
+
+WORK=${1:-work}; CUDA_DIR=${2:-$HOME/cuda-10.2}
+SRC=$(cd "$WORK/llama.cpp" && pwd); B=$SRC/build/bin
 fail=0
 
 echo "== 1. test-backend-ops (CUDA0 vs CPU)"

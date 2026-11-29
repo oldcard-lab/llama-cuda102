@@ -16,6 +16,8 @@ The untimed trace captured the actual launches. At 32, auto and gemm emitted `mm
 
 With the model and context still allocated after decode, CUDA reported 655.81 MiB free on the fused path and 644.19 MiB on padded cuBLAS, a difference of 11.62 MiB. These are device-free-memory snapshots. Transient peak usage and the largest successful single allocation were not measured.
 
+The opt-in build check repeated all nine cells with nine warm samples each. Auto took 162.77, 215.57 and 220.78 ms at 32, 33 and 64 tokens. All 14 compiled sm_30 prompt tiles used 63 registers and zero stack bytes. The evidence records the actual loaded backend digest, candidate cache digest and individual measurements. [Build-check summary](prompt-build-check/summary.json)
+
 ## Numerical results
 
 The test compared all 65,536 **last-token logits** for each fixed token sequence. Across all modes, all three sizes and every timed process, the GPU and CPU selected token ID 32635. The largest observed GPU-to-pad normalized mean squared error (NMSE) was 2.36e-10 or less. The GPU-to-pad limit was 1e-5. For the CPU reference, the prespecified limit was 1e-3. NMSE is the sum of squared differences divided by the reference's sum of squares.
@@ -26,7 +28,19 @@ The test compared all 65,536 **last-token logits** for each fixed token sequence
 | 33 | 0.00087685 | 0.00087683 | 0.00087685 | Passed all modes |
 | 64 | 0.001051 | 0.001051 | 0.001051 | Failed all modes |
 
-The discrepancy against CPU is shared across CUDA dispatch modes. Its origin is unresolved. This test does not cover intermediate-token logits or the complete release correctness suite.
+All three CUDA dispatch modes share the discrepancy against quantized CPU evaluation. The following control isolates the contribution of the CPU quantized execution path. The comparison covers last-token logits.
+
+### Matched-weight float32 control
+
+The same release's `llama-quantize --allow-requantize --pure` expanded the original Q4_K_M fixture to F32. The loader reported 148 F32 tensors. The control used the same tokens, context, thread count and executable for both CPU runs. It also repeated the CUDA run with the Kepler prompt, matvec and im2col switches off. All four configurations selected token 32635 at each length. The table gives NMSE relative to the CPU run on the expanded weights.
+
+| Tokens | Original quantized CPU | CUDA auto | CUDA with the three switches off |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.001153 | 2.75e-10 | 7.45e-5 |
+| 33 | 0.0008754 | 1.10e-10 | 3.08e-5 |
+| 64 | 0.001060 | 3.89e-11 | 2.83e-5 |
+
+At 32 and 64 tokens, changing only the CPU weight representation reproduced a difference of the same size as the failed CPU-parity check. Automatic CUDA dispatch closely matched the expanded-weight CPU calculation. This is consistent with the CPU Q4_K dot product quantizing its activation operand to Q8_K. The experiment measures the combined CPU path difference and does not isolate one instruction or layer. The original 0.001 CPU-parity limit and its failures still apply. [Full numerical control](prompt-reference-control.json)
 
 For a negative control, a disposable backend rebuilt only the 64-column tile with the final output store multiplied by 0.5. At N=33, forced gemm changed the top token to 54756 and gave NMSE 1.06137 against clean GPU pad and 1.07274 against CPU. With the original backend reloaded, the top token returned to 32635, GPU-to-pad NMSE was 2.13e-10 and CPU NMSE was 0.00087683. The normal backend passed this case. All timed measurements used the original backend.
 
@@ -45,3 +59,16 @@ python3 scripts/bench-prompt-dispatch.py --probe ./prompt-dispatch \
 ```
 
 The experiment follows the repeated, order-balanced comparison and checker-mutation ideas collected in the [pinned Wafer references](../REFERENCES.md).
+
+To repeat the float32 control with the probe above, expand the same input and compare the two CPU logit files with the runner's `compare` function. The conversion needs about 1.4 GB of free disk.
+
+```sh
+"$BUILD/bin/llama-quantize" --allow-requantize --pure "$MODEL" expanded.gguf F32 3
+for n in 32 33 64; do
+    ./prompt-dispatch "$MODEL" cpu "$n" 0 "cpu-quant-$n.f32"
+    ./prompt-dispatch expanded.gguf cpu "$n" 0 "cpu-float-$n.f32"
+    GGML_CUDA_KEPLER_PP=auto ./prompt-dispatch "$MODEL" cuda "$n" 0 "cuda-auto-$n.f32"
+    GGML_CUDA_KEPLER_PP=off GGML_CUDA_KEPLER_MMV=0 GGML_CUDA_KEPLER_IM2COL=off \
+        ./prompt-dispatch "$MODEL" cuda "$n" 0 "cuda-switches-off-$n.f32"
+done
+```
