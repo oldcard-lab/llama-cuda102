@@ -1,0 +1,42 @@
+# Development and test references
+
+## Wafer AI Performance Engineering
+
+Reviewed 2026-11-29 at revision `6cf8984ebf70b054bffa5fc418b5325bb0592897`. Start with compilation and machine
+code, matrix multiplication, profiling, correctness, and KV cache systems. Use the documented hardware and
+toolchain limits to decide which techniques fit the target GPU.
+[Pinned Wafer resource list](https://github.com/wafer-ai/gpu-perf-engineering-resources/blob/6cf8984ebf70b054bffa5fc418b5325bb0592897/README.md) · [Hardware constraints](docs/ARCH-CONSTRAINTS.md).
+
+Patch 0007 fuses dequantization with prompt GEMM. The release results include stock CUDA comparisons, prompt and
+decode throughput, and context-depth measurements. The test scripts compare CUDA against CPU and run an FP64
+per-row checker for the Kepler matrix-vector path.
+[Release results](docs/RESULTS.md) · [Linux test script](scripts/test.sh) · [Per-row checker](tools/mmvk-check.cpp).
+
+### Candidate experiments for Kepler
+
+1. **Measure where prompt dispatch should change.** Start with the LFM2.5-350M Q4_K_M test fixture. Use
+   `GGML_CUDA_KEPLER_TRACE=1` in an untimed run to record the actual matrix shape and kernel at `N=8/9`, `16/17`,
+   and `32/33`, plus `N=64`. Patch 0007 switches tiles at those boundaries, and its default automatic path uses
+   cuBLAS for eligible larger batches. Compare `GGML_CUDA_KEPLER_PP=auto`, `gemm`, and `pad` with tracing off.
+   Record prompt time and allocation headroom. A repeatable gain around 33 or 64 would justify testing a
+   shape-specific cutoff. [Prompt GEMM patch](patches/0007-cuda-kepler-sm30-prompt-gemm.patch) · [Hoefler and Belli's benchmarking study](https://htor.inf.ethz.ch/publications/img/hoefler-scientific-benchmarking.pdf).
+2. **Find what limits single-token decode.** Reuse the documented same-build comparison with
+   `GGML_CUDA_KEPLER_MMV=0` for stock CUDA. Time representative Q4_K and Q8_0 matvec shapes and estimate
+   effective bandwidth from the packed weight bytes and elapsed time. Use a device-copy result from the same
+   GPU as a reference. Low effective bandwidth gives a reason to check address calculation, dequantization
+   instructions, and launch gaps before changing the tile. Keep the existing register and spill checks.
+   [Decode baseline](docs/RESULTS.md) · [Roofline performance model](https://amcr.lbl.gov/departments/computer-science-department/ppan/roofline-performance-model/).
+3. **Measure the checker's coverage.** In disposable development builds, introduce one bad scale or skipped
+   tail row at a time and verify that the existing FP64 row check rejects it. Exercise both ordinary and
+   weights-buffer modes. For a timing claim, confirm that the checked and timed runs use the same binary,
+   kernel path, weight format, and shape. This helps catch a benchmark that falls through to a different
+   implementation. [GPU-kernel mutation analysis](https://arxiv.org/abs/2609.22220).
+4. **Measure KV cache trade-offs at real context depths.** Use the existing `f16` versus `-ctk q8_0` results as
+   baselines. Add matched measurements where the model, context depth, or OS lacks coverage. Record the
+   largest context that fits, decode time at depth, perplexity, and GPU faults. This can show whether memory
+   headroom is better spent on a larger context or micro-batch for that workload.
+   [Kepler context results](docs/RESULTS.md) · [KIVI paper](https://proceedings.mlr.press/v235/liu24bz.html).
+
+For an A/B run, use the same GGUF digest, build settings, driver, prompt, and context. Alternate candidate and
+baseline runs after warm-up. Save the individual timings and report their spread alongside the median. Record
+the exact graph setting. Report both first-request latency and warmed timing when measuring user-visible latency.

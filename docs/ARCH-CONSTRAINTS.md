@@ -2,6 +2,8 @@
 
 When targeting a specific GPU, pull and verify its hardware and toolchain constraints **before** writing, porting, or tuning kernels. Read the cached target card below first; if a target architecture is not yet listed, fetch its official Architecture Tuning Guide and live device output, record the numbers here, and treat them as hard constraints.
 
+See the [development and test references](../REFERENCES.md) for profiling methods and candidate experiments.
+
 **Never assume modern (Ampere / Hopper / RDNA3+) behavior on older cards.**
 
 ---
