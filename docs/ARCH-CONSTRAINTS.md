@@ -8,6 +8,8 @@ When targeting a specific GPU, pull and verify its hardware and toolchain constr
 
 ## Pre-Kernel Checklist
 
+For each new entry, record the card and toolchain, units, source revision or measurement date, and a small test that could disprove it. Accept vendor documentation, inspected source at a pinned revision, or a measurement on the stated configuration. Reopen the citation before using the claim in code. Resolve conflicting measurements before adding the entry and remove machine identifiers and local paths from published evidence.
+
 ### NVIDIA
 - Identify compute capability (`sm_XX`), CUDA toolkit version, driver branch, and host OS (Linux vs Windows WDDM).
 - Pull from the official Architecture Tuning Guide / CUDA Programming Guide for that generation (Fermi / Kepler / Maxwell / Pascal / etc.):

@@ -3,6 +3,8 @@
 Part of [oldcard-lab](https://github.com/oldcard-lab), experiments with running current AI models on old graphics
 cards. One repository per toolchain: this one covers cards that need CUDA 10.2.
 
+Before porting a kernel to another card, check its [hardware and toolchain constraints](docs/ARCH-CONSTRAINTS.md).
+
 A patch series for [llama.cpp](https://github.com/ggml-org/llama.cpp) that runs its CUDA backend on Kepler GPUs
 with compute capability 3.0 (GeForce GTX 600 / 700 series cards such as the GTX 650 Ti, 660, 670, 680, 760, 770),
 plus Kepler-tuned kernels that make small language models, speech and vision models practical on a 1-2 GB card.
