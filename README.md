@@ -65,6 +65,9 @@ scripts/build.sh work ~/cuda-10.2                # clones llama.cpp v1.0.0, appl
 scripts/test.sh  work ~/cuda-10.2                # correctness checks on the GPU (MODEL=x.gguf adds a model run)
 ```
 
+The [Oldcard Lab test model index](https://huggingface.co/oldcard-lab/Qwen3-1.7B-Kepler-GGUF/blob/f23c1327f53291e3ef4a371d1df6c5c71b445c51/MODEL-INDEX.md)
+lists revision-pinned downloads and SHA-256 checksums for the test files, plus a smoke-test command using `MODEL`.
+
 The binaries are in `work/llama.cpp/build/bin` (`llama-cli`, `llama-server`, `llama-completion`, `llama-bench`).
 The series applies to llama.cpp **v1.0.0** (commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28`) with `git am --keep-cr`
 (one file in patch 0003 has CRLF line endings; `scripts/build.sh` does this for you).
