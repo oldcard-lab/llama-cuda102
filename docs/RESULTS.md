@@ -78,6 +78,12 @@ A separate crossover on the same card, motherboard, Linux build and GGUFs change
 
 The two models gained about 10% and 4.8% in generation when both states were disabled. The smaller model’s prompt rate rose about 1.5%. These are within-host, workload-specific effects. [Crossover repetitions](benchmark-data/linux-650ti-aspm.csv)
 
+## Windows 11 qualification, 2026-11-30
+
+The same 1 GB GTX 650 Ti ran the W8 build on driver 456.71 with the Windows AC PCIe link power setting off and continuous GPU sampling disabled. Windows exposed the power-plan setting. The effective link registers at both ends were verified only on Linux.
+
+The Windows matrix completed 22 of 29 generation cases and four of six prompt cases. The other nine full-offload workloads failed CUDA allocation. CUDA reported 815 MiB free at startup. The native gate passed 15,145 backend-op cases and both sets of 597 FP64 checks, then failed model and prompt checks. It recorded zero new GPU faults. The current published throughput baseline above covers Linux. Earlier Windows results below retain their original qualification and settings.
+
 ## Historical measurements
 
 The tables below preserve the earlier v1r3 release, Windows qualification, and the speech, vision and other workload studies. Their recorded settings and dates apply to those results. Use the Linux throughput table above for the current 650 Ti text-generation baseline.
