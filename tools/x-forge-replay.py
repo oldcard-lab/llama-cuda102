@@ -66,12 +66,19 @@ def replay(reader_path):
             index=index, control=control, timeout=30,
         )
 
+    # Published, rounded medians (stock, tuned) and ratios in DECODE-MATVEC.md.
+    expected = [(66.68, 39.39, 1.69), (219.26, 112.63, 1.95), (307.70, 106.59, 2.89),
+                (102.73, 58.73, 1.75), (382.26, 200.25, 1.91), (380.07, 193.73, 1.96)]
     for i, shape in enumerate(SHAPES):
         result = run(i)
         if (result.returncode or result.correctness is not True
                 or result.verdict != "ARCHIVE_REPLAY" or not result.measured
                 or not math.isclose(result.speedup, result.baseline_us / result.trial_us)):
             raise ValueError(f"Unexpected result for {shape}: {result}")
+        values = (result.baseline_us, result.trial_us, result.speedup)
+        if not all(math.isclose(actual, published, abs_tol=0.00501, rel_tol=0)
+                   for actual, published in zip(values, expected[i])):
+            raise ValueError(f"Replay disagrees with published medians for {shape}: {values}")
         print(f"{shape[0]} {shape[1]}x{shape[2]}: {result.speedup:.2f}x")
     failed = run(SHAPES.index(("q8_0", 1024, 1024)), "bad-row")
     if failed.returncode != 1 or failed.correctness is not False or failed.measured:
@@ -83,7 +90,7 @@ def replay(reader_path):
             raise
     else:
         raise ValueError("Incomplete record yielded a usable measurement")
-    print("Bad row rejected. Incomplete record rejected.")
+    print(f"Checked {len(SHAPES) * 2 * len(GROUPS)} timing groups. Bad row and incomplete record rejected.")
 
 
 if __name__ == "__main__":
