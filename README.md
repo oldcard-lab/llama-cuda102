@@ -93,7 +93,7 @@ MODEL=/path/to/LFM2.5-350M-Q4_K_M.gguf RESULTS_DIR=results/prompt-candidate \
 
 Attach `results/prompt-candidate/run/summary.json` to the PR, including runs that exit 1. It records candidate hashes, compiled tile resources, observed dispatch, individual timings, free VRAM after decode, and the last-token logit checks. Compare it with a run from the baseline build under matching settings. The retained probe, raw traces and logits allow a reviewer to investigate a failed comparison. [Measured example and CPU-reference control](docs/PROMPT-DISPATCH.md)
 
-For per-run GPU clocks, activity, temperature, free VRAM and PCIe settings, see [benchmark telemetry](docs/BENCH-TELEMETRY.md).
+For benchmark metadata and optional diagnostic sampling of GPU clocks, activity, temperature and free VRAM, see [benchmark telemetry](docs/BENCH-TELEMETRY.md).
 
 For a single-token matrix-vector change, run the Q4_K and Q8_0 decode check under the same exclusive GPU allocation. It measures each stock and Kepler path against a device-copy baseline and checks every output row. [Decode benchmark and measurements](docs/DECODE-MATVEC.md)
 

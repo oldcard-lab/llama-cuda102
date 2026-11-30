@@ -8,7 +8,11 @@ To record another command on a single NVIDIA GPU, supply a new output path in an
 python3 scripts/bench_telemetry.py --out inference.jsonl -- llama-bench -m model.gguf -ngl 99 -fa 0 -r 3
 ```
 
-Each recording identifies its sensor interfaces, driver and motherboard firmware. Samples carry UTC timestamps and distinguish the reading before the process, readings collected about once per second while it runs, and the reading after exit. Short processes can finish between samples. The interval includes model loading and warm-up. Match timestamps or individual workload files to the phase being analyzed.
+**Published throughput and capacity runs** use the default `benchmark` mode. The recorder takes a hardware and firmware inventory before the command starts. Its metadata explicitly records `sampling_enabled: false` and the reason. No sampling thread or temporary telemetry display is started. Keep this metadata with each published result.
+
+**Development and diagnostic runs** use `OLDCARD_BENCH_MODE=diagnostic`. Set this environment variable before invoking the same benchmark, or use the headless Linux helper below, which selects diagnostic mode for its child. Match the card, model, build and workload when using a diagnostic run to explain an official timing. Report clocks and temperatures as observations from that diagnostic run.
+
+In diagnostic mode each recording identifies the sensor interfaces, driver and motherboard firmware. Samples carry UTC timestamps and distinguish the reading before the process, readings collected about once per second while it runs, and the reading after exit. Short processes can finish between samples. The interval includes model loading and warm-up. Match timestamps or individual workload files to the phase being analyzed.
 
 Linux records the GPU link's negotiated speed and width, the exposed L0s and L1 controls and the CPU power governor. Windows records the AC and DC PCIe power-plan indices. An OS policy alone cannot establish the effective PCIe configuration at both ends. For ASPM-qualified runs, separately retain the root-port and GPU Link Control readbacks.
 
@@ -23,4 +27,4 @@ sudo install -D -m 0644 docs/telemetry-xorg.conf /usr/local/share/oldcard/teleme
 python3 scripts/with-nv-control.py python3 scripts/bench_telemetry.py --out inference.jsonl -- llama-bench -m model.gguf -ngl 99 -fa 0 -r 3
 ```
 
-On the tested GTX 650 Ti 1 GB the temporary display occupied 7 MiB. Record whether it is active when comparing allocation limits. For a headless capacity test, the standard recorder works without Xorg and lists NV-CONTROL as unavailable. Whole-board power remained unavailable on this card through the tested interfaces.
+On the tested GTX 650 Ti 1 GB the temporary display occupied 7 MiB. Record whether it is active when comparing allocation limits. For published capacity measurements, run the default recorder after the temporary X session has exited. Whole-board power remained unavailable on this card through the tested interfaces.

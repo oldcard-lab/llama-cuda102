@@ -13,6 +13,8 @@ from bench_telemetry import NvControl
 def main(command):
     if not command:
         raise SystemExit("provide a command and its arguments")
+    if os.environ.get("OLDCARD_BENCH_MODE", "diagnostic") != "diagnostic":
+        raise SystemExit("the temporary telemetry display is for diagnostic runs only")
     config = Path("/usr/local/share/oldcard/telemetry-xorg.conf")
     if not config.is_file():
         raise SystemExit(f"administrator X configuration missing: {config}")
@@ -22,7 +24,8 @@ def main(command):
     with tempfile.TemporaryDirectory(prefix="oldcard-display-") as private:
         auth = Path(private) / "authority"
         auth.touch(mode=0o600)
-        os.environ.update(DISPLAY=":88", XAUTHORITY=str(auth))
+        os.environ.update(DISPLAY=":88", XAUTHORITY=str(auth), OLDCARD_BENCH_MODE="diagnostic",
+                          OLDCARD_TELEMETRY_DISPLAY="1")
         subprocess.run(["xauth", "-q", "-f", str(auth)], text=True, check=True,
                        input=f"add :88 . {secrets.token_hex(16)}\n")
         subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--unit=" + unit, "--property=RuntimeMaxSec=3h",

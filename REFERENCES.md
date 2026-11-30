@@ -59,3 +59,7 @@ Reviewed 2026-11-30 at revision `f05c99d852caf86475d864f3f94f579b9be4cbfc`. The 
 
 
 For kernel tuning, rank shapes by their contribution to measured workload time and use same-card bandwidth calibration when estimating recoverable device time. Test a winning change in the complete model with the existing correctness checks, reporting prefill and decode separately. The documented llama.cpp setup uses SYCL and unitrace. Oldcard’s measurements use its native sm_30 build and nvprof. [Bound calculation](https://github.com/IntelLabs/X-Forge/blob/f05c99d852caf86475d864f3f94f579b9be4cbfc/src/x_forge/skills/bound.py) · [Weighted-shape tests](https://github.com/IntelLabs/X-Forge/blob/f05c99d852caf86475d864f3f94f579b9be4cbfc/tests/test_weighted_shapes.py) · [Whole-model comparison](https://github.com/IntelLabs/X-Forge/blob/f05c99d852caf86475d864f3f94f579b9be4cbfc/src/x_forge/frontend/prove.py).
+
+## Benchmark instrumentation
+
+2026-11-30. NVIDIA documents the effects of profiler replay, serialization and clock control on workload timing. MLPerf Inference Power v2.0 requires paired performance and power measurements from the same run. Oldcard uses uninstrumented workload timing for published throughput and enables the GPU sampler for separate diagnostic runs. [NVIDIA profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/) · [MLPerf Inference Power rules, section 5.9](https://github.com/mlcommons/inference_policies/blob/master/power_measurement.adoc)

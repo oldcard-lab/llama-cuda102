@@ -217,10 +217,22 @@ def hardware():
 
 @contextmanager
 def record(path, interval=1.0):
+    mode = os.environ.get("OLDCARD_BENCH_MODE", "benchmark")
+    if mode not in ("benchmark", "diagnostic"):
+        raise ValueError("OLDCARD_BENCH_MODE must be benchmark or diagnostic")
+    managed_display = os.environ.get("OLDCARD_TELEMETRY_DISPLAY") == "1"
+    if mode == "benchmark" and managed_display:
+        raise ValueError("end the temporary telemetry display session before benchmarking")
     with Path(path).open("x", encoding="utf-8") as out, ExitStack() as cleanup:
         def emit(kind, **fields):
             row = dict(event=kind, utc=datetime.now(timezone.utc).isoformat(), **fields)
             print(json.dumps(row), file=out, flush=True)
+        meta = dict(schema=2, run_mode=mode, sampling_enabled=mode == "diagnostic",
+                    managed_telemetry_display=managed_display, hardware=hardware())
+        if mode == "benchmark":
+            emit("start", **meta, sampling_note="GPU sampling disabled to preserve benchmark VRAM and timing.")
+            yield
+            return
         sensors, unavailable = [], {}
         for cls in (Nvml, NvApi if os.name == "nt" else NvControl):
             try:
@@ -230,7 +242,7 @@ def record(path, interval=1.0):
             else:
                 sensors.append(sensor)
                 cleanup.callback(sensor.close)
-        emit("start", schema=1, interval_s=interval, hardware=hardware(), unavailable=unavailable)
+        emit("start", **meta, interval_s=interval, unavailable=unavailable)
         link = linux_gpus() if os.name != "nt" else {}
         def sample(phase):
             row = {}
