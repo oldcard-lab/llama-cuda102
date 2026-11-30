@@ -13,7 +13,7 @@ with compute capability 3.0. It includes kernels for language, speech and vision
 | Graphics card | Operating system | Test result |
 | --- | --- | --- |
 | **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Inference verified on both.** The card passed the CUDA correctness tests and ran model benchmarks. [Results](docs/RESULTS.md) |
-| **GeForce GTX 680** | Linux | **Inference unverified.** A hardware fault on the test system's PCIe link is likely. The root port reported lane errors even with no GPU driver bound. |
+| **GeForce GTX 680** | — | **Benchmark unmatched.** Earlier figures are invalid for comparison with the current benchmark baseline. |
 
 See [Other cards](#other-cards) for additional GPUs grouped by compute capability.
 
