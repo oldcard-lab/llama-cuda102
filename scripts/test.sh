@@ -96,7 +96,17 @@ if [ -n "${MODEL:-}" ]; then
   if [ "$g" != "$c" ]; then
     fail=1; echo "  GPU and CPU greedy outputs differ"
   fi
-  "$B/llama-bench" -m "$MODEL" -ngl 99 -fa 0 -ub 128 -p 128 -n 64 -r 2 2>&1 | grep -E 'pp128|tg64'
+  bench=("$B/llama-bench" -m "$MODEL" -ngl 99 -fa 0 -ub 128 -p 128 -n 64 -r 2)
+  if [ -n "${RESULTS_DIR:-}" ]; then
+    mkdir -p -- "$RESULTS_DIR" || exit 1
+    bench=(python3 "$HERE/scripts/bench_telemetry.py" --out "$RESULTS_DIR/model.telemetry.jsonl" -- "${bench[@]}")
+  fi
+  if ! out=$("${bench[@]}" 2>&1); then
+    echo "$out" >&2
+    fail=1
+  else
+    echo "$out" | grep -E 'pp128|tg64' || fail=1
+  fi
 fi
 
 [ $fail -eq 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"

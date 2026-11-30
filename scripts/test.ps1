@@ -223,7 +223,18 @@ try {
             $failed = $true
         } else {
             $benchArgs = @('-m', $model, '-ngl', '99', '-fa', '0', '-ub', '128', '-p', '128', '-n', '64', '-r', '2')
-            $benchOut = @(& $bench @benchArgs 2>&1)
+            if ($env:RESULTS_DIR) {
+                [void][IO.Directory]::CreateDirectory($env:RESULTS_DIR)
+                $telemetry = Join-Path $env:RESULTS_DIR 'model.telemetry.jsonl'
+                $recorder = Join-Path $PSScriptRoot 'bench_telemetry.py'
+                $benchOut = @(& python.exe $recorder --out $telemetry -- $bench @benchArgs 2>&1)
+            } else {
+                $benchOut = @(& $bench @benchArgs 2>&1)
+            }
+            if ($LASTEXITCODE -ne 0) {
+                $benchOut | Write-Output
+                $failed = $true
+            }
             $benchLines = @($benchOut | ForEach-Object { [string]$_ } | Where-Object { $_ -cmatch 'pp128|tg64' })
             $benchLines | ForEach-Object { Write-Output $_ }
         }

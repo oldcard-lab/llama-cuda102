@@ -1,4 +1,6 @@
 """Measure the installed Kepler prompt paths with a separately compiled prompt-dispatch."""
+from bench_telemetry import record
+
 import argparse
 import array
 import hashlib
@@ -104,8 +106,9 @@ def measure(args, report):
             options.update(GGML_CUDA_KEPLER_TRACE="1", CUBLAS_LOGINFO_DBG="1", CUBLAS_LOGDEST_DBG="stderr")
         logits = prefix.with_suffix(".f32")
         with prefix.with_suffix(".stdout").open("w") as out, prefix.with_suffix(".stderr").open("w") as err:
-            subprocess.run([args.probe.resolve(), model, backend, str(n), str(repeats), logits],
-                           stdout=out, stderr=err, env=options, check=True, timeout=150)
+            with record(prefix.with_suffix(".telemetry.jsonl")):
+                subprocess.run([args.probe.resolve(), model, backend, str(n), str(repeats), logits],
+                               stdout=out, stderr=err, env=options, check=True, timeout=150)
         output = prefix.with_suffix(".stdout").read_text()
         samples = [float(x) for x in re.findall(r"(?m)^sample \d+ ([\d.]+)$", output)]
         if len(samples) != repeats + 1 or not all(v > 0 for v in samples):

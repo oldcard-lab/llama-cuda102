@@ -1,4 +1,6 @@
 """Compare single-token Kepler and stock CUDA matvec on matched weights and inputs."""
+from bench_telemetry import record
+
 import argparse
 import hashlib
 import json
@@ -23,7 +25,8 @@ def invoke(probe, prefix, typ, m, k, mode, trace):
     if trace:
         env["GGML_CUDA_KEPLER_TRACE"] = "1"
     with prefix.with_suffix(".stdout").open("w") as stdout, prefix.with_suffix(".stderr").open("w") as stderr:
-        proc = subprocess.run([probe, typ, str(m), str(k)], env=env, stdout=stdout, stderr=stderr, timeout=180)
+        with record(prefix.with_suffix(".telemetry.jsonl")):
+            proc = subprocess.run([probe, typ, str(m), str(k)], env=env, stdout=stdout, stderr=stderr, timeout=180)
     if proc.returncode:
         raise RuntimeError(f"{prefix.name} failed ({proc.returncode}); see raw output")
     result = read_json_record(prefix.with_suffix(".stdout"))
