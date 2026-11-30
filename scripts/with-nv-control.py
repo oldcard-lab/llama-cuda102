@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,9 @@ def main(command):
     if any(Path(p).exists() for p in ("/tmp/.X11-unix/X88", "/tmp/.X88-lock")):
         raise SystemExit("display :88 in use")
     unit = f"oldcard-nvcontrol-{os.getpid()}"
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, terminate)
     with tempfile.TemporaryDirectory(prefix="oldcard-display-") as private:
         auth = Path(private) / "authority"
         auth.touch(mode=0o600)
@@ -31,6 +35,7 @@ def main(command):
         subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--unit=" + unit, "--property=RuntimeMaxSec=3h",
                         "/usr/lib/xorg/Xorg", ":88", "-noreset", "-nolisten", "tcp", "-novtswitch", "-sharevts",
                         "-auth", str(auth), "-config", str(config)], check=True)
+        result = 1
         try:
             for _ in range(40):
                 if Path("/tmp/.X11-unix/X88").exists():
@@ -47,9 +52,17 @@ def main(command):
                 time.sleep(0.25)
             else:
                 raise RuntimeError("NVIDIA X server did not report a graphics clock")
-            return subprocess.run(command).returncode
+            result = subprocess.run(command).returncode
         finally:
-            subprocess.run(["sudo", "-n", "systemctl", "stop", unit + ".service"], check=True)
+            try:
+                stopped = subprocess.run(["sudo", "-n", "systemctl", "stop", unit + ".service"], timeout=20)
+                clean = stopped.returncode == 0 and not Path("/tmp/.X11-unix/X88").exists()
+            except (OSError, subprocess.TimeoutExpired):
+                clean = False
+            if not clean:
+                print(f"Check the temporary display with systemctl status {unit}.service", file=sys.stderr)
+                result = result or 1
+        return result
 
 
 if __name__ == "__main__":

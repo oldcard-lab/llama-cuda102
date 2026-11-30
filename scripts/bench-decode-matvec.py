@@ -1,5 +1,5 @@
 """Compare single-token Kepler and stock CUDA matvec on matched weights and inputs."""
-from bench_telemetry import record
+from bench_telemetry import benchmark_meta, record
 
 import argparse
 import hashlib
@@ -82,7 +82,7 @@ def main():
     if len(gpu.splitlines()) != 1 or "GTX 650 Ti," not in gpu or "0x11C610DE" not in gpu:
         raise ValueError("expected one GTX 650 Ti, PCI device 10de:11c6")
     probe = args.probe.resolve(strict=True)
-    report = {"gpu": gpu, "probe_sha256": hashlib.sha256(probe.read_bytes()).hexdigest(), "cases": {}}
+    report = {"benchmark_meta": benchmark_meta(), "gpu": gpu, "probe_sha256": hashlib.sha256(probe.read_bytes()).hexdigest(), "cases": {}}
     for typ in ("q4_K", "q8_0"):
         for m, k in ((1024, 1024), (4608, 1024), (1024, 4608)):
             name = f"{typ}-{m}x{k}"

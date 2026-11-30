@@ -236,6 +236,10 @@ try {
                 $failed = $true
             }
             $benchLines = @($benchOut | ForEach-Object { [string]$_ } | Where-Object { $_ -cmatch 'pp128|tg64' })
+            if ($benchLines.Count -eq 0) {
+                Write-Output 'missing pp128 or tg64 benchmark output'
+                $failed = $true
+            }
             $benchLines | ForEach-Object { Write-Output $_ }
         }
     }

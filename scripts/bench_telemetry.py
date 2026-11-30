@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import threading
+import tempfile
+import time
 
 U = C.c_uint
 P = C.c_void_p
@@ -52,7 +54,9 @@ class NvControl:
             raise
 
     def close(self):
-        self.x.XCloseDisplay(self.display)
+        if self.display:
+            self.x.XCloseDisplay(self.display)
+            self.display = None
 
     def integer(self, attr):
         value = C.c_int()
@@ -182,6 +186,22 @@ def linux_gpus():
             if read(p/"vendor") == "0x10de" and (read(p/"class") or "").startswith("0x03")}
 
 
+def link_state(device):
+    state = {name: read(device / name) for name in ("current_link_speed", "current_link_width")}
+    state["pci_address"] = device.name
+    state["link_control"] = None
+    try:
+        value = subprocess.check_output(["setpci", "-s", device.name, "CAP_EXP+10.w"],
+                                        text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+        if re.fullmatch("[0-9a-fA-F]{4}", value) and value.lower() != "ffff":
+            state["link_control"] = value
+            bits = int(value, 16)
+            state.update(l0s_enabled=bool(bits & 1), l1_enabled=bool(bits & 2))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return state
+
+
 def hardware():
     info = {"os": platform.system(), "kernel": platform.release(), "os_version": platform.version()}
     if os.name == "nt":
@@ -207,6 +227,10 @@ def hardware():
         for addr, dev in linux_gpus().items():
             info[addr] = {k: read(dev/k) for k in ("device", "max_link_speed", "max_link_width",
                                                    "link/l0s_aspm", "link/l1_aspm")}
+            endpoint = dev.resolve()
+            info[addr]["endpoint"] = link_state(endpoint)
+            if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]", endpoint.parent.name):
+                info[addr]["upstream_port"] = link_state(endpoint.parent)
     try:
         info["gpu_driver"] = subprocess.check_output(["nvidia-smi", "--query-gpu=name,pci.bus_id,driver_version",
                                                       "--format=csv,noheader"], text=True, timeout=6).strip()
@@ -215,24 +239,31 @@ def hardware():
     return info
 
 
-@contextmanager
-def record(path, interval=1.0):
+def benchmark_meta():
     mode = os.environ.get("OLDCARD_BENCH_MODE", "benchmark")
     if mode not in ("benchmark", "diagnostic"):
         raise ValueError("OLDCARD_BENCH_MODE must be benchmark or diagnostic")
-    managed_display = os.environ.get("OLDCARD_TELEMETRY_DISPLAY") == "1"
-    if mode == "benchmark" and managed_display:
+    managed = os.environ.get("OLDCARD_TELEMETRY_DISPLAY") == "1"
+    if os.name != "nt":
+        # The helper can be running under another shell, or its caller may have died.
+        pid = read("/tmp/.X88-lock")
+        if pid and pid.isdecimal():
+            args = read(Path("/proc") / pid / "cmdline") or ""
+            managed |= "/usr/local/share/oldcard/telemetry-xorg.conf" in args.split("\x00")
+    if mode == "benchmark" and managed:
         raise ValueError("end the temporary telemetry display session before benchmarking")
-    with Path(path).open("x", encoding="utf-8") as out, ExitStack() as cleanup:
-        def emit(kind, **fields):
-            row = dict(event=kind, utc=datetime.now(timezone.utc).isoformat(), **fields)
-            print(json.dumps(row), file=out, flush=True)
-        meta = dict(schema=2, run_mode=mode, sampling_enabled=mode == "diagnostic",
-                    managed_telemetry_display=managed_display, hardware=hardware())
-        if mode == "benchmark":
-            emit("start", **meta, sampling_note="GPU sampling disabled to preserve benchmark VRAM and timing.")
-            yield
-            return
+    return dict(schema=2, run_mode=mode, sampling_enabled=mode == "diagnostic",
+                managed_telemetry_display=managed)
+
+
+def emit(stream, kind, **fields):
+    row = dict(event=kind, utc=datetime.now(timezone.utc).isoformat(), **fields)
+    print(json.dumps(row), file=stream, flush=True)
+
+
+def collect(ready, interval):
+    # All driver handles belong to this process, which can be stopped independently.
+    with ExitStack() as cleanup:
         sensors, unavailable = [], {}
         for cls in (Nvml, NvApi if os.name == "nt" else NvControl):
             try:
@@ -242,7 +273,8 @@ def record(path, interval=1.0):
             else:
                 sensors.append(sensor)
                 cleanup.callback(sensor.close)
-        emit("start", **meta, interval_s=interval, unavailable=unavailable)
+        emit(sys.stdout, "start", **benchmark_meta(), hardware=hardware(), interval_s=interval,
+             sources=[s.name for s in sensors], unavailable=unavailable)
         link = linux_gpus() if os.name != "nt" else {}
         def sample(phase):
             row = {}
@@ -255,26 +287,52 @@ def record(path, interval=1.0):
                     row[sensor.name] = sensor.sample()
                 except (OSError, ValueError, AttributeError) as exc:
                     row[sensor.name] = {"error": str(exc)}
-            emit("sample", phase=phase, **row)
+            emit(sys.stdout, "sample", phase=phase, **row)
         stop = threading.Event()
-        errors = []
-        def loop():
-            try:
-                while not stop.wait(interval):
-                    sample("during")
-            except Exception as exc:
-                errors.append(exc)
-        sample("before")
-        thread = threading.Thread(target=loop)
-        thread.start()
-        try:
-            yield
-        finally:
+        def wait_for_parent():
+            sys.stdin.buffer.read(1)
             stop.set()
-            thread.join()
-            sample("after")
-            if errors:
-                raise RuntimeError("telemetry sampling failed") from errors[0]
+        threading.Thread(target=wait_for_parent, daemon=True).start()
+        sample("before")
+        ready.touch()
+        while not stop.wait(interval):
+            sample("during")
+        sample("after")
+
+
+@contextmanager
+def record(path, interval=1.0):
+    meta = benchmark_meta()
+    with Path(path).open("x", encoding="utf-8") as out:
+        if not meta["sampling_enabled"]:
+            emit(out, "start", **meta, hardware=hardware(),
+                 sampling_note="GPU sampling disabled to preserve benchmark VRAM and timing.")
+            yield
+            return
+        with tempfile.TemporaryDirectory() as directory:
+            ready = Path(directory) / "ready"
+            proc = subprocess.Popen([sys.executable, __file__, "--collect", str(ready), str(interval)],
+                                    stdin=subprocess.PIPE, stdout=out)
+            try:
+                deadline = time.monotonic() + 30
+                while not ready.exists():
+                    if proc.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("diagnostic sampler did not become ready")
+                    time.sleep(0.05)
+                yield
+            finally:
+                proc.stdin.close()
+                try:
+                    status = proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        status = proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        status = "driver wait"
+                if status != 0:
+                    emit(out, "telemetry_error", status=status)
+                    print("Diagnostic telemetry incomplete", file=sys.stderr)
 
 
 def main():
@@ -290,4 +348,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) == 4 and sys.argv[1] == "--collect":
+        collect(Path(sys.argv[2]), float(sys.argv[3]))
+    else:
+        sys.exit(main())

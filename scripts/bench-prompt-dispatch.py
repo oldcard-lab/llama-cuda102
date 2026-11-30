@@ -1,5 +1,5 @@
 """Measure the installed Kepler prompt paths with a separately compiled prompt-dispatch."""
-from bench_telemetry import record
+from bench_telemetry import benchmark_meta, record
 
 import argparse
 import array
@@ -55,7 +55,7 @@ def main():
     if args.cuobjdump and not args.backend_library:
         parser.error("--cuobjdump requires --backend-library")
     args.out.mkdir(parents=True, exist_ok=False)
-    report = {"cases": {}}
+    report = {"benchmark_meta": benchmark_meta(), "cases": {}}
     try:
         return measure(args, report)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
