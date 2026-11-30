@@ -63,3 +63,7 @@ For kernel tuning, rank shapes by their contribution to measured workload time a
 ## Benchmark instrumentation
 
 2026-11-30. NVIDIA documents the effects of profiler replay, serialization and clock control on workload timing. MLPerf Inference Power v2.0 requires paired performance and power measurements from the same run. Oldcard takes a hardware snapshot before published runs and keeps GPU sampling off during timing and enables the GPU sampler for separate diagnostic runs. [NVIDIA profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/) · [MLPerf Inference Power rules, section 5.9](https://github.com/mlcommons/inference_policies/blob/master/power_measurement.adoc)
+
+## GTX 650 Ti PCIe controls, 2026-11-30
+
+The same-card four-state crossover isolated the L0s effect on two workloads. The gated Linux baseline records three warm samples per case, the model digest and its microbatch. [Crossover and timing tables](docs/RESULTS.md) · [Raw repetitions](docs/benchmark-data/linux-650ti.csv) · [Crossover samples](docs/benchmark-data/linux-650ti-aspm.csv)

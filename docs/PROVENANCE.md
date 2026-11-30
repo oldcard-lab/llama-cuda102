@@ -30,7 +30,7 @@ patch 0005 tags them the same way (the release gate now checks tool-call argumen
 6uO's; the Git author of 0001 stays 6uO because the port itself is 6uO's.
 
 Applied with `git am --keep-cr` to upstream's v1.0.0 tag, patches 0001-0005 produce the source of the v1r3 Linux
-release on which the Linux gated results in RESULTS.md were measured (the v1.0.0 snapshot used for development has the
+release used for the historical v1r3 tables in RESULTS.md (the v1.0.0 snapshot used for development has the
 same tree as the tag). The v1r3 gate also matched the earlier v0.8.0 release (r29): same perplexity on all 29
 gated models, speed within 1%. A build from this repository on the test card passed the same checks: llama.cpp's
 GPU op tests, the strict kernel checker, and matching speed.
@@ -57,6 +57,10 @@ Windows batched prompts retain graph capture. Default `GGML_CUDA_KEPLER_PP=auto`
 with Codex (`gpt-6-luna`), reviewed across Muse Code and Wafer (`DeepSeek-V4-Flash`), and verified on both Linux and
 Windows 11 on the GTX 650 Ti (zero register spills across all 28 kernels, `2436/2436` `MUL_MAT` and `1033/1033`
 `MUL_MAT_ID` passing on both OSes, 4-decimal perplexity parity, and 0 GPU faults).
+
+## GTX 650 Ti performance baseline, 2026-11-30
+
+The Linux timing matrix used release v1r4, build 0937543. Its CUDA backend SHA-256 matches the archived prompt-dispatch control. The installed release passed its native gate after timing. The release manifest, benchmark and backend digests identify the tested artifacts. [Build and hardware record](benchmark-data/linux-650ti.json) · [Prompt control](prompt-reference-control.json) · [Results](RESULTS.md)
 
 ## History
 

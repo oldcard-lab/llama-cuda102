@@ -33,9 +33,7 @@ that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the
 - **A Kepler im2col** for convolution models (YOLO-class detectors), 18% faster per frame.
 - A **FunctionGemma** tool-call parser for `llama-server --jinja`.
 
-Measured on a GeForce GTX 650 Ti (GK106, 1 GB) with an i7-4770: see [docs/RESULTS.md](docs/RESULTS.md).
-Examples: LFM2.5-350M Q4_K_M generates 88.9 tokens/s; Qwen3-1.7B (3-bit) 23.2 tokens/s; whisper small.en
-transcribes an 11 s clip in about 2.6 s; YOLOv3-tiny runs at 26.8 frames/s.
+On the **GeForce GTX 650 Ti (1 GB)** with an i7-4770 under Linux, LFM2.5-350M Q4_K_M generated **97.86 tokens/s** and processed a 256-token prompt at **625.52 tokens/s**. Qwen3-1.7B Q3_K_S-hq4 generated **24.29 tokens/s**. Each figure is the median of three warmed repetitions with PCIe link power saving and live GPU sampling off. [All 29 models, individual measurements and test settings](docs/RESULTS.md)
 
 ## Requirements
 
