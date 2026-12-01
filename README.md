@@ -12,7 +12,7 @@ with compute capability 3.0. It includes kernels for language, speech and vision
 
 | Graphics card | Operating system | Test result |
 | --- | --- | --- |
-| **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Inference verified on both.** The card passed the CUDA correctness tests and ran model benchmarks. [Results](docs/RESULTS.md) |
+| **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed. Windows: CUDA correctness tests passed, 23 of 29 model checks passed.** The six models that fail on Windows run out of CUDA memory under its ~815 MiB per-process limit. Where both pass, Windows generates text at about 97% of the Ubuntu speed. [Results](docs/RESULTS.md) |
 | **GeForce GTX 680** | — | **Benchmark unmatched.** Earlier figures are invalid for comparison with the current benchmark baseline. |
 
 See [Other cards](#other-cards) for additional GPUs grouped by compute capability.

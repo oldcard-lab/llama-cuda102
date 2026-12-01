@@ -84,6 +84,18 @@ The same 1 GB GTX 650 Ti ran the W8 build on driver 456.71 with the Windows AC P
 
 The Windows matrix completed 22 of 29 generation cases and four of six prompt cases. The other nine full-offload workloads failed CUDA allocation. CUDA reported 815 MiB free at startup. The native gate passed 15,145 backend-op cases and both sets of 597 FP64 checks, then failed model and prompt checks. It recorded zero new GPU faults. The current published throughput baseline above covers Linux. Earlier Windows results below retain their original qualification and settings.
 
+## Windows and Ubuntu release gates, 2026-12-01
+
+The same card ran the full native gate on both operating systems on December 1 with PCIe link power saving disabled for the run and restored afterwards.
+
+Ubuntu passed the complete v1r4 gate again. That covered all 15,145 backend-op cases that fit in 1 GB, 597 plain and 597 weight-buffer FP64 cases, all 29 model rows, all six PP256 rows, both Whisper rows and the FunctionGemma tool-call check, with zero new GPU faults.
+
+Windows ran the W8 build on driver 456.71. Its gate manifest changed the microbatch of five rows and nothing else. The build passed 23 of 29 model rows, four of six PP256 rows and both Whisper rows (base.en-q8_0 1.25 s, small.en-q8_0 2.65 s). **The Windows gate verdict is FAIL.** The six failing models were Llama-3.2-1B Q4_K_M, OLMo-2-1B Q4_K_S, Qwen3-1.7B Q3_K_S-hq4, SmolLM2-1.7B Q3_K_S-hq4, LFM3-1.7B Q3_K_M-hq4 and NuExtract-2.0-2B Q3_K_M. Each failed batched perplexity, greedy generation at the original context, or model loading. The gate log records CUDA memory allocation failures for these workloads. Windows limits one CUDA process to about 815 MiB. Qwen3-1.7B and LFM3-1.7B Q3_K_M also failed their PP256 rows.
+
+On the 22 model rows that passed with the same TG128 microbatch on both systems, Windows generated at a median **0.967** of the Ubuntu rate (range 0.934 to 0.982). gemma-3-1b used a different microbatch on each system and has no ratio. The four passing PP256 rows ran at 0.977 to 0.990 of Ubuntu. Each rate is the gate's three-sample average.
+
+[Both gates, row by row](benchmark-data/windows-650ti-2026-12-01.csv)
+
 ## Historical measurements
 
 The tables below preserve the earlier v1r3 release, Windows qualification, and the speech, vision and other workload studies. Their recorded settings and dates apply to those results. Use the Linux throughput table above for the current 650 Ti text-generation baseline.
