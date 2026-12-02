@@ -100,6 +100,36 @@ On the 22 model rows that passed with the same TG128 microbatch on both systems,
 
 [Both gates, row by row](benchmark-data/windows-650ti-2026-12-01.csv)
 
+## Windows gate on the public build, 2026-12-02
+
+**The Windows gate passed in full** on a build made with this repository's `scripts\build.ps1` and patches 0001-0009
+(as of the branch commit that adds the OpenMP fix to `build.ps1`). The card, driver 456.71, gate manifest and floors
+were the same as on December 1, with PCIe link power saving off for the run and restored afterwards.
+
+- **Correctness:** all 15,145 backend-op cases that fit in 1 GB (the same four cases are too big, as before), including
+  2,436 MUL_MAT and 1,033 MUL_MAT_ID; 597 plain and 597 weight-buffer FP64 cases with a worst relative error of
+  1.9e-7; zero new GPU faults.
+- **All 29 model rows, all six PP256 rows, both Whisper rows** (base.en-q8_0 1.25 s, small.en-q8_0 2.66 s) and the
+  FunctionGemma tool-call check.
+- **The six models that ran out of memory on December 1 passed with their
+  [frozen memory profiles](WINDOWS-PROFILES.md)**: the patch 0008 switches, a fixed arena size and, for most runs, a
+  layer split across two processes on the same card. Each of the 32 profile runs was checked to have placed every
+  layer on the GPU. Their TG128 rates were Llama-3.2-1B 29.71, OLMo-2-1B 26.53 (floor 26.4), Qwen3-1.7B 23.83,
+  SmolLM2-1.7B 23.77, LFM3-1.7B Q3_K_M 21.82 and NuExtract-2.0-2B 22.13 tokens/s, each above its floor. These rows
+  use other settings than Linux, so they have no Windows/Ubuntu ratio.
+
+On the 22 model rows that ran with the default settings and the same TG128 microbatch on both systems, Windows
+generated at a median **0.970** of the Ubuntu rate (range 0.937 to 0.983). The four PP256 rows without a profile ran at
+0.988 to 0.994 of Ubuntu.
+
+It took three runs on the public build. The first failed on memory (one row could not allocate and three rows fell
+below their floors) because the build lacked the lean module that the private Windows build had; patch 0009 adds it.
+It also hit the time limit described next. The second failed only on the time limit of the full backend-op test: outside a Visual Studio developer shell, CMake
+did not find OpenMP and built the CPU backend without it (about 1,220 s against 577 s with OpenMP). `build.ps1` now
+finds `libomp.lib` itself and stops if OpenMP is off. The third run is the one reported here.
+
+[Windows gate on the public build, row by row](benchmark-data/windows-650ti-2026-12-02.csv)
+
 ## Historical measurements
 
 The tables below preserve the earlier v1r3 release, Windows qualification, and the speech, vision and other workload studies. Their recorded settings and dates apply to those results. Use the Linux throughput table above for the current 650 Ti text-generation baseline.

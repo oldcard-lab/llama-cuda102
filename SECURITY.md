@@ -15,6 +15,8 @@ hardware means pinning old software, so read this before you run it anywhere tha
   hostile input. Only load model files (GGUF) from sources you trust.
 - **Do not expose `llama-server` to the internet.** Keep it on localhost or a private network you control, and put
   authentication in front of it if others can reach it.
+- **Bind `ggml-rpc-server` to `127.0.0.1` only.** The Windows build includes it for splitting a model across two
+  processes on the same card. It has no authentication, and anyone who can reach its port can run work on your GPU.
 
 ## Reporting a problem
 

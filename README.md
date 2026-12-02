@@ -12,7 +12,7 @@ with compute capability 3.0. It includes kernels for language, speech and vision
 
 | Graphics card | Operating system | Test result |
 | --- | --- | --- |
-| **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed. Windows: all correctness tests passed; 23 of 29 models fit.** Windows caps one CUDA process at ~815 MiB of the 1 GB, so six of the larger test models cannot allocate memory there. This is a VRAM limit, not a computation error. Where both run, Windows generates text at about 97% of the Ubuntu speed. [Results](docs/RESULTS.md) |
+| **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed. Windows: full gate passed, all 29 models.** Windows caps one CUDA process at ~815 MiB of the 1 GB; the six largest test models pass there only with their [tested memory profiles](docs/WINDOWS-PROFILES.md), most of them split across two processes on the same card. Where both run with the same settings, Windows generates text at about 97% of the Ubuntu speed. [Results](docs/RESULTS.md) |
 | **GeForce GTX 680** | — | **Benchmark unmatched.** Earlier figures are invalid for comparison with the current benchmark baseline. |
 
 See [Other cards](#other-cards) for additional GPUs grouped by compute capability.
@@ -98,7 +98,9 @@ For a single-token matrix-vector change, run the Q4_K and Q8_0 decode check unde
 ### Windows
 
 Requirements: Windows 10/11 x64; an NVIDIA driver that supports CUDA 10.2 (version 441.22 or newer; the last Kepler
-driver branch is 47x); Visual Studio 2022 Build Tools with the C++ workload; LLVM 22; CMake; Ninja; and Git.
+driver branch is 47x); Visual Studio 2022 Build Tools with the C++ workload (x64; `build.ps1` takes `libomp.lib` from
+it so the CPU backend builds with OpenMP, and stops if it is missing); LLVM 22; CMake; Ninja; and Git. Running the
+binaries needs the OpenMP runtime `libomp140.x86_64.dll` from the Microsoft Visual C++ 2015-2022 x64 redistributable.
 Run only the toolkit install in an elevated PowerShell window:
 
 ```powershell
@@ -128,8 +130,11 @@ batching and the default 15.6 ms Windows timer tick. Runtime controls: `GGML_CUD
 WDDM 2.x limits a single CUDA process on a consumer GeForce card to about 80% of VRAM: direct `cudaMalloc` probing
 measured a ceiling of 815.9 MiB (~815 MiB) on this 1 GB card, even after signing out with 961 MiB free in
 `nvidia-smi`. A logged-in desktop uses 112-125 MiB at idle, but moving it to an integrated or secondary GPU does not
-raise the per-process cap. Models up to 1.5B at 3 bits fit on a 1 GB Windows card; 1.7B and larger need a card with
-more than 1 GB or Linux.
+raise the per-process cap. Models up to 1.5B at 3 bits fit in one process with the default settings. To make room,
+`build.ps1` turns on the lean CUDA module (patch 0009, about 40 MiB back) and builds `ggml-rpc-server`. With the
+switches from patch 0008 and a split across two processes on the same card, Llama-3.2-1B, OLMo-2-1B and the 1.7B and
+2B test models passed the Windows gate at reduced contexts (256 to 1024 tokens):
+[tested profiles and commands](docs/WINDOWS-PROFILES.md).
 
 ## Using it
 
@@ -144,7 +149,7 @@ llama-cli    -m Qwen3-1.7B-Q3_K_S.gguf  -ngl 99 -fa off -c 1024 -ub 32
 
 - Models of about 700 MB and up need a smaller micro-batch: `-ub 128`, or `-ub 32` for 1.7B models at 3 bits.
 - On Linux, 1.7B models fit at 3 bits per weight (Q3_K_S / Q3_K_M with an importance matrix keep quality close to
-  4-bit); under Windows WDDM they need more than 1 GB of VRAM.
+  4-bit); under Windows WDDM on a 1 GB card they need one of the [tested profiles](docs/WINDOWS-PROFILES.md).
 - `-ctk q8_0` (8-bit K cache) frees enough memory for `-ub 64` at `-c 1024` on 1.7B models: prompt processing
   57 t/s instead of 31, for about +1.2% perplexity and -3% generation speed. With patch 0007,
   `GGML_CUDA_KEPLER_PP=gemm` also lets Qwen3-1.7B Q3_K_S run at `-c 1024 -ub 64` with full `f16` KV cache on 1 GB Linux
@@ -184,7 +189,8 @@ Reports from other cards are welcome as issues. For sm_35 / sm_37 today, see
   Forward-ported to v0.8.0 and then to v1.0.0 here.
 - **This project (oldcard-lab)**: the fixes to the port (0002), the Kepler kernels and prompt path (0003), the
   im2col path (0004), the FunctionGemma parser (0005), the Windows Kepler CUDA graphs and timer patch (0006), the
-  dequant-on-the-fly `sm_30` prompt GEMM kernels (0007), the scripts and the strict kernel checker.
+  dequant-on-the-fly `sm_30` prompt GEMM kernels (0007), the Windows fit switches for 1 GB cards (0008), the lean CUDA
+  module (0009), the scripts and the strict kernel checker.
 - **The ggml authors**: llama.cpp and ggml themselves (MIT).
 
 Details per patch: [docs/PROVENANCE.md](docs/PROVENANCE.md). The
