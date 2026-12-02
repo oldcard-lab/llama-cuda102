@@ -1,0 +1,349 @@
+From f5e9f31f6e993fe6db4ce0775832a35f587a6ac1 Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Tue, 1 Dec 2026 18:40:03 -0600
+Subject: [PATCH] cuda: Windows Kepler fit for 1 GB cards (strided product,
+ bounded projection, arena)
+
+Opt-in settings that let 1.5B-2B models fit a 1 GB Kepler card under the
+Windows WDDM per-process cap (about 815 MiB):
+
+- GGML_CUDA_KEPLER_STRIDED_PRODUCT=1: computes F32/F16 attention products
+  with a tiled sm_30 kernel instead of cuBLAS, so no cuBLAS handle or
+  workspace is needed. Tiles load along the contiguous k dimension, and
+  each thread accumulates a 2x2 block in ascending k order.
+- GGML_CUDA_KEPLER_BOUNDED_PROJECTION=1: splits a large all-token vocabulary
+  projection in the prompt GEMM into 4096-row dispatches.
+- KEPLER_ARENA_MIB=<1..192>: on a 1 GiB card, places the first weight buffer
+  and later allocations in one cudaMalloc arena with this much extra room.
+
+llama-completion and llama-bench (without embeddings) request a single
+output row (n_outputs_max = 1).
+---
+ ggml/src/ggml-cuda/ggml-cuda.cu   | 195 ++++++++++++++++++++++++++++--
+ ggml/src/ggml-cuda/mmgk.cu        |  18 +++
+ tools/completion/completion.cpp   |   1 +
+ tools/llama-bench/llama-bench.cpp |   1 +
+ 4 files changed, 208 insertions(+), 7 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index c9c1269..98b1e06 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -299,6 +299,92 @@ static int ggml_cuda_op_offload_min_batch() {
+     return min_batch;
+ }
+ 
++// Optional single-allocation arena (KEPLER_ARENA_MIB) for 1 GB cards under WDDM. All tensor memory comes from cudaMalloc.
++#include <map>
++#include <mutex>
++
++struct fit_arena_state {
++    std::mutex mutex;
++    unsigned char * base = nullptr;
++    size_t capacity = 0;
++    std::map<size_t, size_t> live;
++};
++
++static fit_arena_state & fit_arena() {
++    static fit_arena_state state;
++    return state;
++}
++
++
++static size_t extra_arena_bytes() {
++    const char *text = getenv("KEPLER_ARENA_MIB");
++    if (!text || !*text) return 0;
++    char *end = nullptr;
++    const long mib = strtol(text,&end,10);
++    return end != text && !*end && mib > 0 && mib <= 192 ? size_t(mib) << 20 : 0;
++}
++
++static cudaError_t fit_malloc(void ** ptr, size_t size) {
++    auto & a = fit_arena();
++    std::lock_guard<std::mutex> lock(a.mutex);
++    // The first model weight buffer is the one large allocation on this path.
++    if (!a.base && size >= (size_t(96) << 20) && size <= (size_t(1) << 30) && extra_arena_bytes()) {
++        size_t avail, total;
++        cudaError_t rc = cudaMemGetInfo(&avail, &total);
++        if (rc != cudaSuccess) return rc;
++        const size_t step = 65536;
++        if (total == (size_t(1) << 30)) {
++            for (size_t cap = ((size + step - 1) / step * step + extra_arena_bytes()); cap >= size; cap -= step) {
++                void * mem = nullptr;
++                rc = cudaMalloc(&mem, cap);
++                if (rc == cudaSuccess) {
++                    a.base = static_cast<unsigned char *>(mem);
++                    a.capacity = cap;
++                    fprintf(stderr,"fit_arena device-only available=%zu capacity=%zu\n",avail,cap);
++                    break;
++                }
++                if (rc != cudaErrorMemoryAllocation) return rc;
++                (void) cudaGetLastError();
++            }
++        }
++    }
++    if (!a.base || size == 0) return cudaMalloc(ptr,size);
++    size_t pos = 0;
++    for (const auto & entry : a.live) {
++        if (size <= entry.first - pos) break;
++        pos = (entry.first + entry.second + 255) & ~size_t(255);
++    }
++    if (pos <= a.capacity && size <= a.capacity - pos) {
++        a.live.emplace(pos,size);
++        *ptr = a.base + pos;
++        if (size >= 524288) fprintf(stderr,"fit_arena allocated=%zu offset=%zu\n",size,pos);
++        return cudaSuccess;
++    }
++    fprintf(stderr,"fit_arena separate request=%zu offset=%zu capacity=%zu\n",size,pos,a.capacity);
++    return cudaMalloc(ptr,size);
++}
++
++static cudaError_t fit_free(void * ptr) {
++    auto & a = fit_arena();
++    std::lock_guard<std::mutex> lock(a.mutex);
++    const uintptr_t base = reinterpret_cast<uintptr_t>(a.base);
++    const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
++    if (!base || address < base || address-base >= a.capacity) return cudaFree(ptr);
++    auto it = a.live.find(address-base);
++    if (it == a.live.end()) return cudaErrorInvalidDevicePointer;
++    cudaError_t rc = cudaDeviceSynchronize();
++    if (rc != cudaSuccess) return rc;
++    a.live.erase(it);
++    if (a.live.empty()) {
++        rc = cudaFree(a.base);
++        if (rc == cudaSuccess) {
++            a.base = nullptr;
++            a.capacity = 0;
++        }
++    }
++    return rc;
++}
++
+ static cudaError_t ggml_cuda_device_malloc(void ** ptr, size_t size, int device) {
+     ggml_cuda_set_device(device);
+     cudaError_t err;
+@@ -320,11 +406,11 @@ static cudaError_t ggml_cuda_device_malloc(void ** ptr, size_t size, int device)
+                 warned_unsupported = true;
+             }
+ 
+-            err = cudaMalloc(ptr, size);
++            err = fit_malloc(ptr, size);
+         }
+ #endif // defined(GGML_USE_HIP)
+     } else {
+-        err = cudaMalloc(ptr, size);
++        err = fit_malloc(ptr, size);
+     }
+     return err;
+ }
+@@ -594,7 +680,7 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
+         for (int i = 0; i < MAX_BUFFERS; ++i) {
+             ggml_cuda_buffer & b = buffer_pool[i];
+             if (b.ptr != nullptr) {
+-                CUDA_CHECK(cudaFree(b.ptr));
++                CUDA_CHECK(fit_free(b.ptr));
+                 pool_size -= b.size;
+                 b.ptr  = nullptr;
+                 b.size = 0;
+@@ -693,7 +779,7 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
+         }
+         GGML_LOG_DEBUG(GGML_CUDA_NAME " buffer pool full, increase MAX_CUDA_BUFFERS\n");
+         ggml_cuda_set_device(device);
+-        CUDA_CHECK(cudaFree(ptr));
++        CUDA_CHECK(fit_free(ptr));
+         pool_size -= size;
+         invalidate_cuda_graphs();
+     }
+@@ -886,7 +972,7 @@ struct ggml_cuda_pool_debug : public ggml_cuda_pool {
+ 
+     void free(void * ptr, size_t size) override {
+         ggml_cuda_set_device(device);
+-        CUDA_CHECK(cudaFree(ptr));
++        CUDA_CHECK(fit_free(ptr));
+         pool_size -= size;
+     }
+ };
+@@ -1046,7 +1132,7 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
+                 CUBLAS_CHECK(cublasDestroy(cublas_handles[i][j]));
+             }
+             if (cublas_workspaces[i][j] != nullptr) {
+-                CUDA_CHECK(cudaFree(cublas_workspaces[i][j]));
++                CUDA_CHECK(fit_free(cublas_workspaces[i][j]));
+             }
+         }
+ #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 11080
+@@ -1071,7 +1157,7 @@ struct ggml_backend_cuda_buffer_context {
+     }
+ 
+     ~ggml_backend_cuda_buffer_context() {
+-        CUDA_CHECK(cudaFree(dev_ptr));
++        CUDA_CHECK(fit_free(dev_ptr));
+     }
+ };
+ 
+@@ -2289,7 +2375,102 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+     }
+ }
+ 
++// Full-stride real-valued attention product with FP32 accumulation.
++struct fit_dims { size_t nb[4]; };
++template<class T> static __device__ float fit_read(const char *p) { return (float)*reinterpret_cast<const T *>(p); }
++template<> __device__ float fit_read<half>(const char *p) { return __half2float(*reinterpret_cast<const half *>(p)); }
++template<class A,class B>
++static __global__ void fit_gemm(const char *a,const char *b,char *c,fit_dims sa,fit_dims sb,fit_dims sc,
++                                int m,int n,int k,int heads,int hr,int br) {
++    __shared__ float av[16][33], bv[16][33];  // [k][row], [k][col]
++    const int x=threadIdx.x, y=threadIdx.y, r0=blockIdx.x*32, c0=blockIdx.y*32;
++    const int h=blockIdx.z%heads, batch=blockIdx.z/heads;
++    a+=(h/hr)*sa.nb[2]+(batch/br)*sa.nb[3];
++    b+=h*sb.nb[2]+batch*sb.nb[3];
++    c+=h*sc.nb[2]+batch*sc.nb[3];
++    float s00=0, s01=0, s10=0, s11=0;
++    for(int i=0;i<k;i+=16) {
++        // Coalesced loads: consecutive x read consecutive k of one row or column.
++        #pragma unroll
++        for(int t=0;t<2;t++) {
++            const int r=r0+y+16*t, cl=c0+y+16*t;
++            av[x][y+16*t]=r<m && i+x<k ? fit_read<A>(a+size_t(r)*sa.nb[1]+size_t(i+x)*sa.nb[0]):0;
++            bv[x][y+16*t]=cl<n && i+x<k ? fit_read<B>(b+size_t(cl)*sb.nb[1]+size_t(i+x)*sb.nb[0]):0;
++        }
++        __syncthreads();
++        #pragma unroll
++        for(int j=0;j<16;j++) {
++            const float a0=av[j][x], a1=av[j][x+16], b0=bv[j][y], b1=bv[j][y+16];
++            s00=fmaf(a0,b0,s00); s01=fmaf(a0,b1,s01); s10=fmaf(a1,b0,s10); s11=fmaf(a1,b1,s11);
++        }
++        __syncthreads();
++    }
++    const int ra=r0+x, rb=r0+x+16, ca=c0+y, cb=c0+y+16;
++    if(ra<m && ca<n) *reinterpret_cast<float *>(c+size_t(ra)*sc.nb[0]+size_t(ca)*sc.nb[1])=s00;
++    if(ra<m && cb<n) *reinterpret_cast<float *>(c+size_t(ra)*sc.nb[0]+size_t(cb)*sc.nb[1])=s01;
++    if(rb<m && ca<n) *reinterpret_cast<float *>(c+size_t(rb)*sc.nb[0]+size_t(ca)*sc.nb[1])=s10;
++    if(rb<m && cb<n) *reinterpret_cast<float *>(c+size_t(rb)*sc.nb[0]+size_t(cb)*sc.nb[1])=s11;
++}
++static bool use_kepler_strided_product() {
++    static const bool enabled = []() { const char * v = getenv("GGML_CUDA_KEPLER_STRIDED_PRODUCT"); return v && v[0] == '1' && v[1] == 0; }();
++    return enabled;
++}
++
++static bool fit_float_product(ggml_backend_cuda_context & ctx, const ggml_tensor * a,
++                              const ggml_tensor * b, ggml_tensor * c) {
++    if (c->type != GGML_TYPE_F32 || b->type != GGML_TYPE_F32 ||
++            (a->type != GGML_TYPE_F16 && a->type != GGML_TYPE_F32)) {
++        return false;
++    }
++    if (a->ne[2] <= 0 || a->ne[3] <= 0 || b->ne[2] != c->ne[2] || b->ne[3] != c->ne[3] ||
++            c->ne[2] % a->ne[2] || c->ne[3] % a->ne[3] || c->ne[2] <= 0 || c->ne[3] <= 0) {
++        return false;
++    }
++    // The device loop uses int tile coordinates. Let the existing implementation
++    // handle shapes beyond those coordinates or the Kepler grid-Z limit.
++    const int64_t int_tile_limit = INT32_MAX - 15;
++    if (c->ne[0] <= 0 || c->ne[1] <= 0 || a->ne[0] <= 0 ||
++            c->ne[0] > int_tile_limit || a->ne[0] > int_tile_limit ||
++            c->ne[2] > 65535 / c->ne[3]) {
++        return false;
++    }
++    fit_dims sa{}, sb{}, sc{};
++    for (int i = 0; i < 4; ++i) {
++        sa.nb[i] = a->nb[i];
++        sb.nb[i] = b->nb[i];
++        sc.nb[i] = c->nb[i];
++    }
++    const dim3 threads(16, 16);
++    constexpr int64_t max_columns = 32LL * 65535;
++    for (int64_t first = 0; first < c->ne[1]; ) {
++        const int cols = int(std::min(max_columns, c->ne[1] - first));
++        const dim3 grid((c->ne[0] + 31) / 32, (cols + 31) / 32, c->ne[2] * c->ne[3]);
++        const char * b_start = static_cast<const char *>(b->data) + size_t(first) * sb.nb[1];
++        char * c_start = static_cast<char *>(c->data) + size_t(first) * sc.nb[1];
++        auto launch = [&](auto element) {
++            fit_gemm<decltype(element), float><<<grid, threads, 0, ctx.stream()>>>(
++                static_cast<const char *>(a->data), b_start, c_start, sa, sb, sc,
++                int(c->ne[0]), cols, int(a->ne[0]), int(c->ne[2]),
++                int(c->ne[2] / a->ne[2]), int(c->ne[3] / a->ne[3]));
++        };
++        if (a->type == GGML_TYPE_F32) {
++            launch(float{});
++        } else {
++            launch(half{});
++        }
++        CUDA_CHECK(cudaGetLastError());
++        first += cols;
++    }
++    return true;
++}
++
++
+ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
++    if (use_kepler_strided_product() && fit_float_product(ctx,src0,src1,dst)) {
++        if (getenv("GGML_CUDA_KEPLER_TRACE")) fprintf(stderr,"KEPLER_TRACE kernel=strided_float_product type=%s m=%lld n=%lld k=%lld\n",ggml_type_name(src0->type),(long long)dst->ne[0],(long long)dst->ne[1],(long long)src0->ne[0]);
++        return;
++    }
++
+     const int cc = ggml_cuda_info().devices[ctx.device].cc;
+     const ggml_prec prec = ggml_prec_get_acc(dst);
+     ggml_type compute_type = src0->type;
+diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
+index eb9fe9c..9def07f 100644
+--- a/ggml/src/ggml-cuda/mmgk.cu
++++ b/ggml/src/ggml-cuda/mmgk.cu
+@@ -411,6 +411,11 @@ static int64_t mmgk_pp_max_n() {
+     return max_n;
+ }
+ 
++static bool use_kepler_bounded_projection() {
++    static const bool enabled = []() { const char * v = getenv("GGML_CUDA_KEPLER_BOUNDED_PROJECTION"); return v && v[0] == '1' && v[1] == 0; }();
++    return enabled;
++}
++
+ static void mmgk_trace(ggml_type type, const char * kernel, int64_t m, int64_t k, int64_t n) {
+     static const bool enabled = []() {
+         const char * env = std::getenv("GGML_CUDA_KEPLER_TRACE");
+@@ -491,6 +496,19 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+             mmgk_tiled64x32<type><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+                 s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+             mmgk_trace(type, "mmgk_tiled32", M, K, N);
++        } else if (M >= 65536 && N >= 33 && use_kepler_bounded_projection()) {
++            // Keep the physical microbatch and FP32 dot product intact.
++            // Bound each dispatch of the large all-token vocabulary projection.
++            for (int first = 0; first < M; first += 4096) {
++                const int rows = M-first < 4096 ? M-first : 4096;
++                const dim3 grid((rows+63)/64, grid_tiled64.y, grid_tiled64.z);
++                mmgk_tiled64x64<type><<<grid, block_tiled64, 0, ctx.stream()>>>(
++                    src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
++                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
++                CUDA_CHECK(cudaGetLastError());
++                CUDA_CHECK(cudaStreamSynchronize(ctx.stream()));
++            }
++            mmgk_trace(type, "mmgk_tiled64_bounded_projection", M, K, N);
+         } else {
+             mmgk_tiled64x64<type><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+                 s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+diff --git a/tools/completion/completion.cpp b/tools/completion/completion.cpp
+index b5b5daf..e7d0e0e 100644
+--- a/tools/completion/completion.cpp
++++ b/tools/completion/completion.cpp
+@@ -140,6 +140,7 @@ int llama_completion(int argc, char ** argv) {
+     // load the model and apply lora adapter, if any
+     LOG_INF("%s: load the model and apply lora adapter, if any\n", __func__);
+ 
++    params.n_outputs_max = 1;
+     auto llama_init = common_init_from_params(params);
+ 
+     ctx   = llama_init->context();
+diff --git a/tools/llama-bench/llama-bench.cpp b/tools/llama-bench/llama-bench.cpp
+index 5cbdda1..1e52f04 100644
+--- a/tools/llama-bench/llama-bench.cpp
++++ b/tools/llama-bench/llama-bench.cpp
+@@ -1311,6 +1311,7 @@ struct cmd_params_instance {
+         cparams.n_ctx           = n_prompt + n_gen + n_depth;
+         cparams.n_batch         = n_batch;
+         cparams.n_ubatch        = n_ubatch;
++        if (!embeddings) cparams.n_outputs_max = 1;
+         cparams.type_k          = type_k;
+         cparams.type_v          = type_v;
+         cparams.offload_kqv     = !no_kv_offload;
+-- 
+2.56.1.windows.1
+
