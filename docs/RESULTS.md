@@ -1,4 +1,4 @@
-# GeForce GTX 650 Ti benchmark results
+# GeForce GTX 650 Ti and GTX 680 benchmark results
 
 ## Linux throughput, 2026-11-30
 
@@ -129,6 +129,40 @@ did not find OpenMP and built the CPU backend without it (about 1,220 s against 
 finds `libomp.lib` itself and stops if OpenMP is off. The third run is the one reported here.
 
 [Windows gate on the public build, row by row](benchmark-data/windows-650ti-2026-12-02.csv)
+
+## GeForce GTX 680 on Linux, 2026-12-02
+
+The 2 GB GTX 680 (GK104) ran in the same i7-4770 system, on the same driver 470.256.02 and Linux setup as the GTX
+650 Ti rows above.
+
+**Throughput.** The run repeated the 2026-11-30 Linux throughput matrix unchanged: release v1r4, the same GGUFs
+(matching SHA-256), the same microbatches and `llama-bench` arguments, three warmed repetitions, and PCIe L0s and
+L1 off. All 35 rows completed. Compared row by row with the GTX 650 Ti:
+
+| | Rows | GTX 680 / GTX 650 Ti, median | Range |
+| --- | ---: | ---: | ---: |
+| TG128 | 29 | 2.05x | 1.89x to 2.18x |
+| PP256 | 6 | 2.14x | 1.76x to 2.31x |
+
+The GTX 680 generated **192.29 tokens/s** on LFM2.5-350M Q4_K_M (650 Ti: 97.86) and **50.39 tokens/s** on Qwen3-1.7B
+Q3_K_S-hq4 (650 Ti: 24.29). It processed a 256-token prompt at 1,333 tokens/s on LFM2.5-350M Q4_K_M (650 Ti:
+626). The microbatch and context settings are the ones chosen for the 1 GB card. The 680's 2 GB may allow larger
+values; those were not tested.
+
+**Release gate.** The unmodified v1r5 release gate passed on the GTX 680 with the original manifest and thresholds:
+
+- All 15,149 backend-op cases passed, including 2,436 MUL_MAT and 1,033 MUL_MAT_ID. None was too big for 2 GB.
+- 597 plain and 597 weight-buffer FP64 cases passed, with a worst relative error of 1.6e-7.
+- All 29 model rows matched their expected perplexity and produced greedy text, at TG128 rates about 2.2x their
+  floors.
+- All six PP256 rows passed, as did both Whisper rows (base.en-q8_0 0.87 s, small.en-q8_0 1.52 s) and the
+  FunctionGemma tool-call check.
+- There were zero new GPU faults.
+
+The floors were set on the GTX 650 Ti, so on this card they check correctness and gross regressions, not
+GTX 680 speed.
+
+[GTX 680 throughput, row by row](benchmark-data/linux-680-2026-12-02.csv)
 
 ## Historical measurements
 

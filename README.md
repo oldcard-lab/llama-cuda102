@@ -13,7 +13,7 @@ with compute capability 3.0. It includes kernels for language, speech and vision
 | Graphics card | Operating system | Test result |
 | --- | --- | --- |
 | **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed. Windows: full gate passed, all 29 models.** Windows caps one CUDA process at ~815 MiB of the 1 GB; the six largest test models pass there only with their [tested memory profiles](docs/WINDOWS-PROFILES.md), most of them split across two processes on the same card. Where both run with the same settings, Windows generates text at about 97% of the Ubuntu speed. [Results](docs/RESULTS.md) |
-| **GeForce GTX 680** | — | **Benchmark unmatched.** Earlier figures are invalid for comparison with the current benchmark baseline. |
+| **GeForce GTX 680** (GK104, 2 GB) | Ubuntu 26.04 (470.256.02) | **Full release gate passed** (v1r5). With the same models and settings, it generates text at about 2.05x the GTX 650 Ti's speed and processes prompts at about 2.1x. [Results](docs/RESULTS.md#geforce-gtx-680-on-linux-2026-12-02) |
 
 See [Other cards](#other-cards) for additional GPUs grouped by compute capability.
 
@@ -179,8 +179,8 @@ Reports from other cards are welcome as issues. For sm_35 / sm_37 today, see
   Linux via `GGML_CUDA_KEPLER_GRAPHS=1`); batched graphs that invoke cuBLAS 10.2 skip graph capture because cuBLAS
   versions before 11.2 lack `cublasSetWorkspace`.
 - The Kepler kernels and the prompt path only run below compute capability 5.0. The compatibility port (patches
-  0001-0002) targets old CUDA toolkits and old GPUs; its inference results come from the GTX 650 Ti, so this build is not
-  meant for newer cards.
+  0001-0002) targets old CUDA toolkits and old GPUs; its inference results come from the GTX 650 Ti and GTX 680, so this build
+  is not meant for newer cards.
 
 ## Credits
 
