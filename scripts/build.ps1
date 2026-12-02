@@ -16,7 +16,7 @@ $llvm = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
 $src = Join-Path $work 'llama.cpp'
 $baseCommit = 'b1b770d90d94cad9e9ea5b993bdbc383a522fb28'
 $upstream = 'https://github.com/ggml-org/llama.cpp.git'
-$targets = if ($env:TARGETS) { $env:TARGETS } else { 'llama-cli llama-server llama-completion llama-bench test-backend-ops' }
+$targets = if ($env:TARGETS) { $env:TARGETS } else { 'llama-cli llama-server llama-completion llama-bench test-backend-ops ggml-rpc-server' }
 $clangMajor = if ($env:CLANG_VERSION) { $env:CLANG_VERSION } else { '22' }
 $jobs = if ($env:JOBS) { $env:JOBS } else { [Environment]::ProcessorCount }
 $cudaGraphs = if ($env:GGML_CUDA_GRAPHS) { $env:GGML_CUDA_GRAPHS.Trim().ToUpperInvariant() } else { 'ON' }
@@ -138,7 +138,8 @@ $cmakeArgs = @(
     "-DCMAKE_RC_COMPILER=$((Join-Path $llvm 'llvm-rc.exe') -replace '\\', '/')",
     "-DCUDAToolkit_ROOT=$cudaForward", '-DCMAKE_CUDA_ARCHITECTURES=30',
     "-DCMAKE_CUDA_FLAGS=--cuda-path=$cudaForward --no-cuda-version-check -Wno-unknown-cuda-version",
-    '-DCMAKE_LINKER_TYPE=LLD', '-DGGML_CUDA=ON', '-DGGML_NATIVE=ON',
+    # RPC: the 1 GB Windows profiles split larger models between two processes on the same card (patch 0008).
+    '-DCMAKE_LINKER_TYPE=LLD', '-DGGML_CUDA=ON', '-DGGML_NATIVE=ON', '-DGGML_RPC=ON',
     "-DGGML_CUDA_GRAPHS=$cudaGraphs", '-DGGML_CUDA_FA=OFF', '-DGGML_CUDA_NCCL=OFF', '-DGGML_CUDA_NO_VMM=ON',
     '-DLLAMA_BUILD_HTML=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_CURL=OFF',
     '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_TOOLS=ON'
