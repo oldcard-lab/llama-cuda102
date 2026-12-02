@@ -3,7 +3,9 @@
 Windows WDDM caps one CUDA process at about 815 MiB of a 1 GB GeForce card. With the stock settings, six of the 29
 test models do not fit: Llama-3.2-1B Q4_K_M, OLMo-2-1B Q4_K_S, Qwen3-1.7B Q3_K_S-hq4, SmolLM2-1.7B Q3_K_S-hq4,
 LFM3-1.7B Q3_K_M-hq4 and NuExtract-2.0-2B Q3_K_M. Patches 0008 and 0009 give them room. This page lists the settings
-under which each of them passed the Windows gate on a GTX 650 Ti (2026-12-02, [results](RESULTS.md)).
+under which each of them passed the Windows gate on a GTX 650 Ti (2026-12-02, [results](RESULTS.md)). On the 2 GB
+GTX 680 all six passed the Windows gate with the default settings, so a 2 GB card does not need these profiles for
+the test models.
 
 These profiles are the tested settings, not general guarantees. A larger context, a larger micro-batch or a
 different split may again run out of memory. `llama-server` was not gated in the split layout.

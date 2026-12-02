@@ -13,7 +13,7 @@ with compute capability 3.0. It includes kernels for language, speech and vision
 | Graphics card | Operating system | Test result |
 | --- | --- | --- |
 | **GeForce GTX 650 Ti** (GK106, 1 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed. Windows: full gate passed, all 29 models.** Windows caps one CUDA process at ~815 MiB of the 1 GB; the six largest test models pass there only with their [tested memory profiles](docs/WINDOWS-PROFILES.md), most of them split across two processes on the same card. Where both run with the same settings, Windows generates text at about 97% of the Ubuntu speed. [Results](docs/RESULTS.md) |
-| **GeForce GTX 680** (GK104, 2 GB) | Ubuntu 26.04 (470.256.02) | **Full release gate passed** (v1r5). With the same models and settings, it generates text at about 2.05x the GTX 650 Ti's speed and processes prompts at about 2.1x. [Results](docs/RESULTS.md#geforce-gtx-680-on-linux-2026-12-02) |
+| **GeForce GTX 680** (GK104, 2 GB) | Ubuntu 26.04 (470.256.02) and Windows 11 x64 (456.71 WDDM) | **Ubuntu: full release gate passed** (v1r5). With the same models and settings, it generates text at about 2.05x the GTX 650 Ti's speed and processes prompts at about 2.1x. **Windows: full gate passed, all 29 models with the default settings**, no memory profiles needed; Windows generates text at about 97% of the Ubuntu speed. [Linux results](docs/RESULTS.md#geforce-gtx-680-on-linux-2026-12-02), [Windows results](docs/RESULTS.md#geforce-gtx-680-on-windows-11-2026-12-02) |
 
 See [Other cards](#other-cards) for additional GPUs grouped by compute capability.
 
@@ -134,7 +134,8 @@ raise the per-process cap. Models up to 1.5B at 3 bits fit in one process with t
 `build.ps1` turns on the lean CUDA module (patch 0009, about 40 MiB back) and builds `ggml-rpc-server`. With the
 switches from patch 0008 and a split across two processes on the same card, Llama-3.2-1B, OLMo-2-1B and the 1.7B and
 2B test models passed the Windows gate at reduced contexts (256 to 1024 tokens):
-[tested profiles and commands](docs/WINDOWS-PROFILES.md).
+[tested profiles and commands](docs/WINDOWS-PROFILES.md). On the 2 GB GTX 680, all 29 test models passed the Windows
+gate in one process with the default settings.
 
 ## Using it
 

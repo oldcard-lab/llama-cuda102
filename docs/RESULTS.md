@@ -164,6 +164,30 @@ GTX 680 speed.
 
 [GTX 680 throughput, row by row](benchmark-data/linux-680-2026-12-02.csv)
 
+## GeForce GTX 680 on Windows 11, 2026-12-02
+
+The same GTX 680 and system booted into Windows 11 Pro x64 on driver 456.71 (WDDM). The gate ran the build from this
+repository's `scriptsuild.ps1` with patches 0001-0009, the same build, Windows gate manifest and floors as the
+GTX 650 Ti's Windows gate on the public build above. PCIe link power saving was off for the run and restored
+afterwards. **No memory profile was used: every model ran with the manifest's default settings in one process.**
+
+**The Windows gate passed in full** in 41 minutes:
+
+- All 15,149 backend-op cases passed, including 2,436 MUL_MAT and 1,033 MUL_MAT_ID. None was too big for 2 GB.
+- 597 plain and 597 weight-buffer FP64 cases passed, with a worst relative error of 1.9e-7.
+- All 29 model rows passed, including the six that need memory profiles on the 1 GB card under Windows
+  (Llama-3.2-1B, OLMo-2-1B, Qwen3-1.7B, SmolLM2-1.7B, LFM3-1.7B Q3_K_M and NuExtract-2.0-2B).
+- All six PP256 rows passed, as did both Whisper rows (base.en-q8_0 0.96 s, small.en-q8_0 1.72 s) and the
+  FunctionGemma tool-call check.
+- There were zero new GPU faults.
+
+On the 28 model rows that used the same TG128 microbatch as the Linux GTX 680 gate, Windows generated at a median
+**0.966** of the Ubuntu rate (range 0.916 to 0.987; the lowest is gemma-3-270m). gemma-3-1b used a different
+microbatch on each system and has no ratio. The six PP256 rows ran at 0.992 to 1.001 of Ubuntu. Each rate is the
+gate's own measurement on each system. As on Linux, the floors were set on the GTX 650 Ti.
+
+[GTX 680 Windows gate, row by row](benchmark-data/windows-680-2026-12-02.csv)
+
 ## Historical measurements
 
 The tables below preserve the earlier v1r3 release, Windows qualification, and the speech, vision and other workload studies. Their recorded settings and dates apply to those results. Use the Linux throughput table above for the current 650 Ti text-generation baseline.
