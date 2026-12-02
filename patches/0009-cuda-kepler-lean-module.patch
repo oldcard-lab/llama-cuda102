@@ -1,0 +1,85 @@
+From 508fde8e5a0f3c6dc576a565f2f0f455af3237be Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Tue, 1 Dec 2026 21:47:55 -0600
+Subject: [PATCH] cuda: optional lean module for Kepler (GGML_CUDA_KEPLER_LEAN)
+
+CUDA 10.2 loads the whole ggml-cuda module into device memory at startup.
+On a 1 GB sm_30 card the FlashAttention, mmf and mmq kernels, which never
+run there with FlashAttention off, take about 40 MiB of it. With
+GGML_CUDA_KEPLER_LEAN=ON those sources are left out (mmq-few stays) and
+kepler-lean-stubs.cpp reports them unsupported. The option is off by
+default, so other builds are unchanged.
+---
+ ggml/CMakeLists.txt                      |  1 +
+ ggml/src/ggml-cuda/CMakeLists.txt        | 12 ++++++++++++
+ ggml/src/ggml-cuda/kepler-lean-stubs.cpp | 23 +++++++++++++++++++++++
+ 3 files changed, 36 insertions(+)
+ create mode 100644 ggml/src/ggml-cuda/kepler-lean-stubs.cpp
+
+diff --git a/ggml/CMakeLists.txt b/ggml/CMakeLists.txt
+index b1018cb..43684a9 100644
+--- a/ggml/CMakeLists.txt
++++ b/ggml/CMakeLists.txt
+@@ -205,6 +205,7 @@ option(GGML_CUDA_NO_PEER_COPY               "ggml: do not use peer to peer copie
+ option(GGML_CUDA_NO_VMM                     "ggml: do not try to use CUDA VMM"                OFF)
+ option(GGML_CUDA_FA                         "ggml: compile ggml FlashAttention CUDA kernels"  ON)
+ option(GGML_CUDA_FA_ALL_QUANTS              "ggml: compile all quants for FlashAttention"     OFF)
++option(GGML_CUDA_KEPLER_LEAN                "ggml: leave out CUDA kernels unused on sm_30"    OFF)
+ set   (GGML_CUDA_FA_QUANTS "q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3" CACHE STRING
+                                             "ggml: FlashAttention K-V type combinations to compile, \"all\" or a list such as \"q8_0-q8_0;q8_0-q4_0\"")
+ option(GGML_CUDA_GRAPHS                     "ggml: use CUDA graphs (llama.cpp only)"          ${GGML_CUDA_GRAPHS_DEFAULT})
+diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.txt
+index d0dcf71..25adb2a 100644
+--- a/ggml/src/ggml-cuda/CMakeLists.txt
++++ b/ggml/src/ggml-cuda/CMakeLists.txt
+@@ -181,6 +181,18 @@ if (CUDAToolkit_FOUND)
+     ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+ 
++    if (GGML_CUDA_KEPLER_LEAN)
++        # CUDA 10.2 loads the whole module into device memory at startup. On a 1 GB Kepler card the
++        # FlashAttention, mmf and mmq kernels (unused on sm_30 with FlashAttention off) cost about
++        # 40 MiB. Leave them out and link stubs that report them unsupported; mmq-few stays.
++        if (GGML_CUDA_FA)
++            message(FATAL_ERROR "GGML_CUDA_KEPLER_LEAN requires GGML_CUDA_FA=OFF")
++        endif()
++        list(FILTER GGML_SOURCES_CUDA EXCLUDE REGEX "/(fattn|mmf|mmq)[^/]*\\.cu$")
++        list(APPEND GGML_SOURCES_CUDA ${CMAKE_CURRENT_SOURCE_DIR}/mmq-few.cu
++                                      ${CMAKE_CURRENT_SOURCE_DIR}/kepler-lean-stubs.cpp)
++    endif()
++
+     ggml_add_backend_library(ggml-cuda
+                              ${GGML_HEADERS_CUDA}
+                              ${GGML_SOURCES_CUDA}
+diff --git a/ggml/src/ggml-cuda/kepler-lean-stubs.cpp b/ggml/src/ggml-cuda/kepler-lean-stubs.cpp
+new file mode 100644
+index 0000000..726eaf9
+--- /dev/null
++++ b/ggml/src/ggml-cuda/kepler-lean-stubs.cpp
+@@ -0,0 +1,23 @@
++// Stubs for GGML_CUDA_KEPLER_LEAN builds, which leave out the FlashAttention, mmf and mmq kernels.
++// The query functions report the kernels unsupported, so dispatch never reaches the entry points.
++#include "ggml.h"
++#include <cstdlib>
++
++struct CUstream_st;
++using cudaStream_t = CUstream_st *;
++struct ggml_backend_cuda_context;
++struct ggml_cuda_mm_fusion_args_host;
++
++void ggml_cuda_flash_attn_ext_compact_mask(const ggml_tensor *, int32_t *, int32_t *, int32_t, int32_t, int32_t, cudaStream_t) { std::abort(); }
++bool ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(const int, const ggml_tensor *, const int, const int) { return false; }
++size_t ggml_cuda_flash_attn_ext_get_alloc_size(int, const ggml_tensor *) { std::abort(); }
++void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context &, ggml_tensor *) { std::abort(); }
++bool ggml_cuda_flash_attn_ext_supported(int, const ggml_tensor *) { return false; }
++
++void ggml_cuda_mul_mat_q(ggml_backend_cuda_context &, const ggml_tensor *, const ggml_tensor *, const ggml_tensor *, ggml_tensor *,
++                         const ggml_cuda_mm_fusion_args_host *) { std::abort(); }
++bool ggml_cuda_should_use_mmq(enum ggml_type, int, int64_t, int64_t) { return false; }
++bool ggml_cuda_mmq_fusion_is_efficient(const ggml_type, const ggml_prec, const int64_t, const int64_t, const int64_t, const int) { return false; }
++
++void ggml_cuda_mul_mat_f(ggml_backend_cuda_context &, const ggml_tensor *, const ggml_tensor *, const ggml_tensor *, ggml_tensor *) { std::abort(); }
++bool ggml_cuda_should_use_mmf(enum ggml_type, int, int, const int64_t *, const size_t *, const int, bool) { return false; }
+-- 
+2.56.1.windows.1
+

@@ -12,6 +12,7 @@
 | 0006 | Windows Kepler CUDA graphs (guarded for cuBLAS < 11.2), 1 ms timer resolution with Windows 11 power-throttling opt-out, optional device scheduling switch | this project |
 | 0007 | Kepler (`sm_30`) dequant-on-the-fly prompt GEMM (`mmgk`) for Q4_K, Q3_K, Q5_K, Q6_K, Q8_0, Q4_0, Q5_0, zero-cuBLAS dispatch, and CUDA 10.2 graph compatibility | this project |
 | 0008 | Opt-in Windows fit for 1 GB Kepler cards: tiled `sm_30` strided attention product without cuBLAS (`GGML_CUDA_KEPLER_STRIDED_PRODUCT`), bounded vocabulary projection (`GGML_CUDA_KEPLER_BOUNDED_PROJECTION`), single-allocation arena (`KEPLER_ARENA_MIB`), and single-output-row `llama-completion` / `llama-bench` | this project |
+| 0009 | Optional lean CUDA module (`GGML_CUDA_KEPLER_LEAN`, off by default; the Windows build turns it on): leaves out the FlashAttention, mmf and mmq kernels, which `sm_30` never runs with FlashAttention off, and links stubs that report them unsupported | this project |
 
 ## How the port was forward-ported
 

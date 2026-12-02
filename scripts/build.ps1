@@ -141,6 +141,8 @@ $cmakeArgs = @(
     # RPC: the 1 GB Windows profiles split larger models between two processes on the same card (patch 0008).
     '-DCMAKE_LINKER_TYPE=LLD', '-DGGML_CUDA=ON', '-DGGML_NATIVE=ON', '-DGGML_RPC=ON',
     "-DGGML_CUDA_GRAPHS=$cudaGraphs", '-DGGML_CUDA_FA=OFF', '-DGGML_CUDA_NCCL=OFF', '-DGGML_CUDA_NO_VMM=ON',
+    # Lean module (patch 0009): leaves out kernels unused on sm_30, freeing about 40 MiB of device memory.
+    '-DGGML_CUDA_KEPLER_LEAN=ON',
     '-DLLAMA_BUILD_HTML=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_CURL=OFF',
     '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_TOOLS=ON'
 )
