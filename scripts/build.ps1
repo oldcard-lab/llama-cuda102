@@ -53,6 +53,23 @@ if ($CudaDir -match '\s') {
     Write-Output "CUDA_DIR must not contain spaces; create the junction with scripts/install-cuda-10.2.ps1."
     exit 2
 }
+# OpenMP for the CPU backend. Outside a Visual Studio developer shell CMake cannot find libomp.lib and quietly builds
+# without OpenMP, which makes the CPU side (and the CPU reference in test-backend-ops) much slower. Find it with vswhere;
+# the runtime, libomp140.x86_64.dll, comes with the Visual C++ redistributable.
+$ompLib = $null
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (Test-Path -LiteralPath $vswhere) {
+    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($vs) {
+        $ompLib = Get-ChildItem -Path (Join-Path $vs 'VC\Tools\MSVC\*\lib\x64\libomp.lib') -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+}
+if (-not $ompLib) {
+    Write-Output 'libomp.lib not found: install the Visual Studio C++ build tools (x64).'
+    exit 2
+}
+
 $versionFile = Join-Path $CudaDir 'version.txt'
 if (-not (Test-Path -LiteralPath $versionFile) -or ((Get-Content -LiteralPath $versionFile -Raw) -notmatch 'CUDA Version 10\.2')) {
     Write-Output "CUDA 10.2 toolkit not found in $CudaDir (scripts/install-cuda-10.2.ps1)"
@@ -143,6 +160,8 @@ $cmakeArgs = @(
     "-DGGML_CUDA_GRAPHS=$cudaGraphs", '-DGGML_CUDA_FA=OFF', '-DGGML_CUDA_NCCL=OFF', '-DGGML_CUDA_NO_VMM=ON',
     # Lean module (patch 0009): leaves out kernels unused on sm_30, freeing about 40 MiB of device memory.
     '-DGGML_CUDA_KEPLER_LEAN=ON',
+    '-DOpenMP_C_FLAGS=-fopenmp=libomp', '-DOpenMP_CXX_FLAGS=-fopenmp=libomp',
+    '-DOpenMP_C_LIB_NAMES=libomp', '-DOpenMP_CXX_LIB_NAMES=libomp', "-DOpenMP_libomp_LIBRARY=$($ompLib -replace '\\', '/')",
     '-DLLAMA_BUILD_HTML=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_CURL=OFF',
     '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_TOOLS=ON'
 )
@@ -160,6 +179,10 @@ if ($env:NO_CCACHE -ne '1') {
 }
 & cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Select-String -LiteralPath (Join-Path $src 'build\CMakeCache.txt') -Pattern '^GGML_OPENMP_ENABLED:INTERNAL=ON$' -Quiet)) {
+    Write-Output 'CMake configured the CPU backend without OpenMP; see build\CMakeFiles\CMakeConfigureLog.yaml.'
+    exit 3
+}
 
 $targetList = @($targets -split '\s+' | Where-Object { $_ })
 & cmake --build (Join-Path $src 'build') -j $jobs --target @targetList
