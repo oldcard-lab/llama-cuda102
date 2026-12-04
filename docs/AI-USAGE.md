@@ -20,5 +20,6 @@ Safeguards that do not depend on trusting the agents:
   reference. It also poisons outputs with NaN and requires bitwise-repeatable results. That catches kernels that
   game the usual average-error tests.
 - **A release gate.** Every release that went live passed llama.cpp's full op suite on the GPU, the strict tool,
-  perplexity and speed floors on 28 models, and a whisper transcription check, with GPU fault counters watched.
+  perplexity and speed floors on every model in the gate's list (29 today), and a whisper transcription check, with
+  GPU fault counters watched.
 - **Negative results are recorded** (RESULTS.md), and estimates are never reported as measurements.

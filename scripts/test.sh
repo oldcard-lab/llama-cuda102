@@ -57,11 +57,31 @@ echo "== 1. test-backend-ops (CUDA0 vs CPU)"
 ops="MUL_MAT MUL_MAT_ID IM2COL CONV_2D"; [ -n "${FULL:-}" ] && ops=ALL
 for op in $ops; do
   a=(-b CUDA0); [ "$op" != ALL ] && a+=(-o "$op")
-  out=$("$B/test-backend-ops" "${a[@]}" 2>&1 | strip)
-  ok=$(echo "$out" | grep -cE ': OK$'); bad=$(echo "$out" | grep -E ': FAIL$' | grep -cv 'failed to allocate')
-  big=$(echo "$out" | grep -ciE 'failed to allocate|out of memory')
+  out=$("$B/test-backend-ops" "${a[@]}" 2>&1); rc=$?
+  out=$(printf '%s\n' "$out" | strip)
+  # One line per case: "  OP(params): [detail ]OK|FAIL". The detail (an error such as "[MUL_MAT] ERR = ... > ...",
+  # "compare failed", or "failed to allocate tensors [CUDA0]") sits between the colon and the verdict, so a failing
+  # case does not end in ": FAIL"; classify by the last word. "  Backend CUDA0: OK" has no "(" and is not a case.
+  cases=$(echo "$out" | grep -E '^  [A-Za-z0-9_]+\(.*\): .*(OK|FAIL)$')
+  ok=$(echo "$cases" | grep -cE 'OK$'); fails=$(echo "$cases" | grep -E 'FAIL$')
+  big=$(echo "$fails" | grep -c 'failed to allocate'); bad=$(echo "$fails" | grep -cv -e 'failed to allocate' -e '^$')
   echo "$op: OK=$ok FAIL=$bad (cases too big for this card's memory: $big)"
-  [ "$bad" -eq 0 ] || { fail=1; echo "$out" | grep -E ': FAIL$' | head -5; }
+  [ "$bad" -eq 0 ] || { fail=1; echo "$fails" | grep -v 'failed to allocate' | head -5; }
+  # The run must reach its own summary ("  N/M tests passed", then "x/y backends passed"); a crash or a cut-off
+  # log has neither. Its counts must agree with the lines counted above, and every failed case must be one that
+  # did not fit in memory: test-backend-ops exits 1 for those too, so its exit status alone cannot decide.
+  summary=$(echo "$out" | grep -oE '^  [0-9]+/[0-9]+ tests passed$' | tail -1)
+  if [ -z "$summary" ] || ! echo "$out" | grep -qE '^[0-9]+/[0-9]+ backends passed$'; then
+    fail=1; echo "  $op: no final summary from test-backend-ops (exit $rc); the run did not finish"
+  else
+    passed=$(echo "$summary" | grep -oE '[0-9]+' | head -1); total=$(echo "$summary" | grep -oE '[0-9]+' | sed -n 2p)
+    if [ "$passed" -ne "$ok" ] || [ $((total - passed)) -ne $((bad + big)) ]; then
+      fail=1; echo "  $op: summary says $summary, but the log shows OK=$ok FAIL=$((bad + big))"
+    fi
+    if [ "$rc" -ne 0 ] && [ "$bad" -ne 0 -o "$passed" -eq "$total" ]; then
+      fail=1; echo "  $op: test-backend-ops exited $rc"
+    fi
+  fi
   if [ "$ok" -eq 0 ] && [ "$big" -eq 0 ]; then
     fail=1; echo "  $op produced 0 passing cases"
   fi
@@ -74,12 +94,17 @@ clang++-$V -O2 -std=c++17 "$HERE/tools/mmvk-check.cpp" -I"$SRC/ggml/include" -L"
   -lggml -lggml-base -lggml-cuda -Wl,-rpath,"$B" -Wl,-rpath,"$CUDA_DIR/lib64" \
   -Wl,-rpath-link,"$CUDA_DIR/lib64" -Wl,--disable-new-dtags -o "$B/mmvk-check" || { echo "mmvk-check build failed"; exit 1; }
 NCT=$(grep -oE 'MMVK_NCOLS_TYPES: [A-Za-z0-9_,]+' "$SRC/ggml/src/ggml-cuda/mmvk.cu" | head -1 | cut -d' ' -f2)
+# Without the multi-column type list the checker would quietly test single columns only.
+[ -n "$NCT" ] || { fail=1; echo "  MMVK_NCOLS_TYPES not found in mmvk.cu: multi-column cases would be skipped"; }
+# Every weight type the Kepler kernels handle; the release gate checks the same set, 597 cases per mode. A run that
+# checks fewer cases (a type dropped, a crash after the summary) fails. Override only when the series changes.
+want=${MMVK_EXPECT_CASES:-597}
 for mode in "" --weights; do
-  # every weight type the Kepler kernels handle (the release gate checks the same set: 597 cases per mode)
   out=$(MMVK_CHECK_NCOLS="$NCT" MMVK_CHECK_TYPES=q4_K,q6_K,q8_0,q5_0,f16,q3_K,iq3_xxs,q5_K "$B/mmvk-check" $mode 2>&1); rc=$?
   echo "$out" | grep -E '^SUMMARY' || echo "  no SUMMARY line (crash?)"
   echo "$out" | grep -E '^FAIL' | head -5
-  { [ $rc -eq 0 ] && echo "$out" | grep -q '^SUMMARY.* 0 FAIL'; } || fail=1
+  { [ $rc -eq 0 ] && echo "$out" | grep -qE "^SUMMARY [a-z]+: $want cases, 0 FAIL"; } ||
+    { fail=1; echo "  mmvk-check ${mode:-plain}: needs exit 0 and 'SUMMARY ...: $want cases, 0 FAIL'"; }
 done
 
 if [ -n "${MODEL:-}" ]; then
@@ -105,7 +130,9 @@ if [ -n "${MODEL:-}" ]; then
     echo "$out" >&2
     fail=1
   else
-    echo "$out" | grep -E 'pp128|tg64' || fail=1
+    echo "$out" | grep -E 'pp128|tg64'
+    # both rows must be there: a run that printed only one of them did not measure the other
+    { echo "$out" | grep -q 'pp128' && echo "$out" | grep -q 'tg64'; } || { fail=1; echo "  llama-bench: missing pp128 or tg64 row"; }
   fi
 fi
 

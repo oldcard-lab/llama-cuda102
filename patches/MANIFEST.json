@@ -1,0 +1,44 @@
+{
+  "upstream": "https://github.com/ggml-org/llama.cpp.git",
+  "base_tag": "v1.0.0",
+  "base_commit": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+  "patches": [
+    {
+      "file": "0001-cuda-sm_30-CUDA-10.2-clang-port-for-old-NVIDIA-GPUs-.patch",
+      "sha256": "103545720e70e88ce48e9328850310e542b81a991269bce649c7f8681ea4ffae"
+    },
+    {
+      "file": "0002-cuda-fixes-to-the-sm_30-port.patch",
+      "sha256": "e0716af11bfe0b5744b0b4670378b6b4746bbe553ab2a1812e64314704541fab"
+    },
+    {
+      "file": "0003-cuda-Kepler-sm_30-matrix-vector-and-attention-kernel.patch",
+      "sha256": "919c79418f11f999500428e528a7395c9c486c2f8bec387f1a5b725e113e8b00"
+    },
+    {
+      "file": "0004-cuda-Kepler-im2col-path-GGML_CUDA_KEPLER_IM2COL.patch",
+      "sha256": "e2188dd6b2854dc3c015b9fa9064bf4f8851b64e6d6567e014eb9859f4d11a81"
+    },
+    {
+      "file": "0005-common-FunctionGemma-tool-call-parser.patch",
+      "sha256": "654a9942695039a5bf353d879edde5b7af755838525180e435cacb17194ccf52"
+    },
+    {
+      "file": "0006-cuda-windows-kepler-graphs-and-timer.patch",
+      "sha256": "41877012082a88e865b866a9819891ff6acd3187ad3b7b8c6c567f75f4959110"
+    },
+    {
+      "file": "0007-cuda-kepler-sm30-prompt-gemm.patch",
+      "sha256": "09059b077583bc8d5e2eb56ae1c1e61aeb3122cb61bc73127926fe64715f2e1c"
+    },
+    {
+      "file": "0008-cuda-windows-kepler-fit.patch",
+      "sha256": "970d5dce631abd2161dcc6d10fbfb5a53e114e95b0add55ce8fb465ce1874f41"
+    },
+    {
+      "file": "0009-cuda-kepler-lean-module.patch",
+      "sha256": "c9219515c94e8e7f74c0e1da6436d50c40ca19385b6f552066386e661ae7da45"
+    }
+  ],
+  "tree": "30b9d54f77df552a219975c527974e146b4bef43"
+}

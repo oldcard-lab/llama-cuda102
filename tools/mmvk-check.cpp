@@ -121,7 +121,7 @@ int main(int argc, char ** argv) {
         if (t == GGML_TYPE_Q8_0 || t == GGML_TYPE_Q5_0) {
             // Q8_0 blocks are 32 weights (34 bytes, 2-byte aligned rows): k not a multiple of 256, odd block
             // counts, one block, and the Qwen3-0.6B shapes
-            // (lists after AGY Neon's review, consult/neon-r8-q8.md)
+            // (lists extended after an independent review of the Q8_0 kernel)
             for (int64_t k : { 32, 64, 96, 128, 160, 192, 256, 288, 640, 1056, 2048, 3072 })
                 for (int64_t m : { 1, 2, 3, 4, 5, 15, 16, 17, 63, 64, 65 }) cases.push_back({ t, m, k, 1 });
             cases.push_back({ t, 2048, 1024, 1 });

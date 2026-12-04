@@ -167,7 +167,7 @@ GTX 680 speed.
 ## GeForce GTX 680 on Windows 11, 2026-12-02
 
 The same GTX 680 and system booted into Windows 11 Pro x64 on driver 456.71 (WDDM). The gate ran the build from this
-repository's `scriptsuild.ps1` with patches 0001-0009, the same build, Windows gate manifest and floors as the
+repository's `scripts\build.ps1` with patches 0001-0009, the same build, Windows gate manifest and floors as the
 GTX 650 Ti's Windows gate on the public build above. PCIe link power saving was off for the run and restored
 afterwards. **No memory profile was used: every model ran with the manifest's default settings in one process.**
 

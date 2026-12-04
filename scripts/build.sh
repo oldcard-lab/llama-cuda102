@@ -81,6 +81,10 @@ cmake -S "$SRC" -B "$SRC/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON
 # (LLAMA_BUILD_HTML / LLAMA_USE_PREBUILT_UI off: llama-server's web UI assets otherwise need a Node.js toolchain at
 # build time; the server's API works without them.)
+if grep -q '^GGML_OPENMP_ENABLED:INTERNAL=OFF' "$SRC/build/CMakeCache.txt"; then
+  echo "WARNING: OpenMP not found, so the CPU backend is built without OpenMP threads (GPU paths are unaffected)."
+  echo "         On Ubuntu: sudo apt install libomp-$V-dev, then delete $SRC/build and run this again."
+fi
 # shellcheck disable=SC2086
 cmake --build "$SRC/build" -j "$JOBS" --target $TARGETS
 echo "built: $SRC/build/bin"

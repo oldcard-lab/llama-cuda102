@@ -24,7 +24,7 @@ that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the
 "Credits" below), and adds:
 
 - **Kepler matrix-vector kernels** for token generation (Q3_K, Q4_K, Q5_K, Q6_K, Q8_0, Q5_0, IQ3_XXS, F16) and the
-  attention matvecs, 1.8-3.3x the stock CUDA kernels on this hardware.
+  attention matvecs, 1.4-3.3x the stock CUDA kernels on this hardware.
 - **A faster prompt path** on Kepler: custom `sm_30` dequant-on-the-fly prompt GEMM kernels (`mmgk`, patch 0007) for
   Q4_K, Q3_K, Q5_K, Q6_K, Q8_0, Q4_0, and Q5_0 at `N = 2..32` (+12% to +56% over cuBLAS at `-ub 16`/`-ub 32`, avoiding
   the 31 MiB cuBLAS context and keeping CUDA 10.2 graphs active), paired with row-chunked dequantization and padded
@@ -43,8 +43,10 @@ On the **GeForce GTX 650 Ti (1 GB)** with an i7-4770 under Linux, LFM2.5-350M Q4
 - The **CUDA 10.2 toolkit** (toolkit only; do not install its bundled 440 driver): `scripts/install-cuda-10.2.sh`
   installs it into a private prefix without root.
 - **clang 22** (clang-22, clang++-22, ld.lld-22), cmake, ninja, git. CUDA 10.2's nvcc only accepts old host
-  compilers, so clang compiles the CUDA code. On Ubuntu 26.04: `sudo apt install clang-22 lld-22 cmake ninja-build
-  git`. On older distributions, get clang 22 from the LLVM project's packages (https://apt.llvm.org).
+  compilers, so clang compiles the CUDA code. On Ubuntu 26.04: `sudo apt install clang-22 lld-22 libomp-22-dev cmake
+  ninja-build git wget`. On older distributions, get clang 22 from the LLVM project's packages (https://apt.llvm.org).
+  `libomp-22-dev` gives the CPU backend OpenMP threads; without it `scripts/build.sh` still builds and warns. The Linux
+  results in [RESULTS.md](docs/RESULTS.md) were measured on builds without OpenMP (the GPU paths do not use it).
 
 ## Driver setup
 
