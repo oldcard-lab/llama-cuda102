@@ -93,8 +93,12 @@ SCRIPT_REF = re.compile(r"(?<![\w./])scripts[/\\]([A-Za-z0-9_.-]+)")
 
 
 def check_commands(files):
-    for md in [ROOT / "README.md", *sorted(DOCS.glob("*.md"))]:
+    for md in [ROOT / "README.md", ROOT / "AGENTS.md", *sorted(DOCS.glob("*.md"))]:
         text = md.read_text(encoding="utf-8")
+        # every scripts/... name anywhere in the text (prose and inline code too) must exist
+        for name in sorted(set(SCRIPT_REF.findall(text))):
+            if "scripts/" + name not in files and not name.endswith((".", ",")):
+                fail("%s names scripts/%s, which is not in the repository" % (md.name, name))
         for lang, body in FENCE.findall(text):
             for line in body.splitlines():
                 for name in SCRIPT_REF.findall(line):

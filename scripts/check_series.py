@@ -15,7 +15,9 @@ Exit status: 0 match, 1 mismatch or failure to apply, 2 usage or environment err
 import argparse
 import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,8 +67,15 @@ def series_tree(base, src, upstream, tag):
         return git("-C", str(work), "rev-parse", "HEAD^{tree}").stdout.strip()
     finally:
         if added_worktree:
-            git("-C", src, "worktree", "remove", "--force", str(work), check=False)
-        shutil.rmtree(scratch, ignore_errors=True)
+            r = git("-C", src, "worktree", "remove", "--force", str(work), check=False)
+            if r.returncode != 0:
+                print("warning: could not remove the temporary worktree %s from %s: %s"
+                      % (work, src, r.stderr.strip()), file=sys.stderr)
+        # git writes read-only pack files, which Windows will not delete until they are made writable
+        def make_writable(func, path, _exc):
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        shutil.rmtree(scratch, onerror=make_writable)
 
 
 def main(argv=None):

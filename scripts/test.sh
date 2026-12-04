@@ -58,13 +58,19 @@ ops="MUL_MAT MUL_MAT_ID IM2COL CONV_2D"; [ -n "${FULL:-}" ] && ops=ALL
 for op in $ops; do
   a=(-b CUDA0); [ "$op" != ALL ] && a+=(-o "$op")
   out=$("$B/test-backend-ops" "${a[@]}" 2>&1); rc=$?
-  out=$(printf '%s\n' "$out" | strip)
-  # One line per case: "  OP(params): [detail ]OK|FAIL". The detail (an error such as "[MUL_MAT] ERR = ... > ...",
-  # "compare failed", or "failed to allocate tensors [CUDA0]") sits between the colon and the verdict, so a failing
-  # case does not end in ": FAIL"; classify by the last word. "  Backend CUDA0: OK" has no "(" and is not a case.
+  # test-backend-ops prints some messages without a newline, so they run into the next case's line: a case that does
+  # not fit in memory prints only "failed to allocate tensors [CUDA0] " (no verdict), and an error detail such as
+  # "[MUL_MAT] ERR = ... > ... " can precede a case. Start every "OP(" case on its own line before counting.
+  out=$(printf '%s\n' "$out" | strip |
+        sed -E 's/([^ ]) +([A-Z][A-Z0-9_]*\()/\1\n  \2/g; s/([^ ]) +([0-9]+\/[0-9]+ tests passed)$/\1\n  \2/')
+  # Case lines: "  OP(params): [detail ]OK|FAIL", classified by the last word ("  Backend CUDA0: OK" has no "(" and is
+  # not a case). A case too big for the card is either a standalone "failed to allocate ..." line (test mode) or a
+  # FAIL case line that says so (the other printer); every other FAIL is a real failure.
   cases=$(echo "$out" | grep -E '^  [A-Za-z0-9_]+\(.*\): .*(OK|FAIL)$')
   ok=$(echo "$cases" | grep -cE 'OK$'); fails=$(echo "$cases" | grep -E 'FAIL$')
-  big=$(echo "$fails" | grep -c 'failed to allocate'); bad=$(echo "$fails" | grep -cv -e 'failed to allocate' -e '^$')
+  # count the case-level message only: ggml also logs "...: failed to allocate CUDA0 buffer of size N" for the same case
+  big=$(( $(echo "$out" | grep -E 'failed to allocate (weight )?tensors' | grep -cvE '^  [A-Za-z0-9_]+\(') + $(echo "$fails" | grep -c 'failed to allocate') ))
+  bad=$(echo "$fails" | grep -cv -e 'failed to allocate' -e '^$')
   echo "$op: OK=$ok FAIL=$bad (cases too big for this card's memory: $big)"
   [ "$bad" -eq 0 ] || { fail=1; echo "$fails" | grep -v 'failed to allocate' | head -5; }
   # The run must reach its own summary ("  N/M tests passed", then "x/y backends passed"); a crash or a cut-off
