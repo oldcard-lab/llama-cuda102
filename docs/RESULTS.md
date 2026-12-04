@@ -162,6 +162,17 @@ values; those were not tested.
 The floors were set on the GTX 650 Ti, so on this card they check correctness and gross regressions, not
 GTX 680 speed.
 
+**Release v1r6, built from this repository's patches (2026-12-04).** v1r5's source differed from patches 0001-0009 in
+three build files (the lean CUDA module, off on Linux). v1r6 was built from exactly the source tree that
+`patches/MANIFEST.json` records and passed the full release gate on the same GTX 680 and setup:
+
+- All 15,149 backend-op cases passed, including 2,436 MUL_MAT and 1,033 MUL_MAT_ID.
+- 597 plain and 597 weight-buffer FP64 cases passed, with a worst relative error of 1.6e-7.
+- All 29 model rows and all six PP256 rows passed, as did both Whisper rows (base.en-q8_0 0.90 s, small.en-q8_0
+  1.55 s) and the FunctionGemma tool-call check.
+- All 72 Kepler kernels in the released library stay within 63 registers with no local-memory spills.
+- There were zero new GPU faults.
+
 [GTX 680 throughput, row by row](benchmark-data/linux-680-2026-12-02.csv)
 
 ## GeForce GTX 680 on Windows 11, 2026-12-02

@@ -64,6 +64,14 @@ Windows 11 on the GTX 650 Ti (zero register spills across all 28 kernels, `2436/
 
 The Linux timing matrix used release v1r4, build 0937543. Its CUDA backend SHA-256 matches the archived prompt-dispatch control. The installed release passed its native gate after timing. The release manifest, benchmark and backend digests identify the tested artifacts. [Build and hardware record](benchmark-data/linux-650ti.json) · [Prompt control](prompt-reference-control.json) · [Results](RESULTS.md)
 
+## Source pin, 2026-12-04
+
+`patches/MANIFEST.json` records the upstream commit, each patch's SHA-256 and the Git tree that `git am --keep-cr` of
+patches 0001-0009 produces; `scripts/check_series.py` checks it. Release builds now refuse any other source tree, so
+a gated release is the published code. The first such release, v1r6, passed the full Linux release gate on the GTX
+680 ([results](RESULTS.md#geforce-gtx-680-on-linux-2026-12-02)). The earlier v1r5 Linux build differed from patches
+0001-0009 in three build files of the optional lean CUDA module, which is off on Linux.
+
 ## History
 
 The original port's license was unknown, so patches 0001-0002 were first developed as a clean-room rewrite. After
