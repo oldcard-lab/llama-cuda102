@@ -111,8 +111,8 @@ WHISPER_MODEL=work/ggml-small.en-q8_0.bin scripts/test.sh work ~/cuda-10.2   # a
 work/whisper.cpp/build/bin/whisper-cli -m work/ggml-small.en-q8_0.bin -f audio.wav -nfa
 ```
 
-Pass `-nfa` (no flash attention, as for llama.cpp). small.en q8_0 transcribes the 11-second sample clip in about
-2.6 s on the GTX 650 Ti and 1.5 s on the GTX 680, against 5.4 s for the CPU build on the same machine
+Pass `-nfa` (no flash attention, as for llama.cpp). small.en q8_0 transcribes the 11-second sample clip in 2.6-3.0 s
+on the GTX 650 Ti and about 1.5 s on the GTX 680, against 5.4 s for the CPU build on the same machine
 ([measurements](docs/RESULTS.md#speech-whispercpp-195-built-against-this-ggml--nfa--bs-1--bo-1-11-s-clip)).
 Linux only so far; the Windows scripts do not build it yet.
 

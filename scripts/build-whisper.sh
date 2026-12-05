@@ -3,7 +3,7 @@
 # with the same CUDA 10.2 / sm_30 backend. whisper.cpp needs no patches of its own: it uses ggml through the
 # library interface, and its bundled ggml is not built.
 #
-# Usage: scripts/build-whisper.sh [WORK_DIR] [CUDA_DIR]      (same arguments as build.sh; run build.sh first)
+# Usage: scripts/build-whisper.sh [WORK_DIR] [CUDA_DIR]   (run build.sh first; CUDA_DIR defaults to the toolkit it used)
 # Env: CLANG_VERSION (default 22), JOBS (default: nproc).
 # Result: WORK_DIR/whisper.cpp/build/bin/whisper-cli (and whisper-bench), loading WORK_DIR/ggml/lib/libggml-cuda.so.
 # Models: WORK_DIR/whisper.cpp/models/download-ggml-model.sh small.en (or base.en, large-v3-turbo-q5_0, ...).
@@ -11,7 +11,6 @@
 #   WORK_DIR/whisper.cpp/build/bin/whisper-cli -m <model> -f <16 kHz wav> -nfa
 set -eu
 WORK=$(cd "${1:-work}" && pwd)
-CUDA_DIR=${2:-$HOME/cuda-10.2}
 V=${CLANG_VERSION:-22}
 JOBS=${JOBS:-$(nproc)}
 UPSTREAM=https://github.com/ggml-org/whisper.cpp.git
@@ -24,6 +23,13 @@ done
 LLAMA=$WORK/llama.cpp
 [ -f "$LLAMA/build/bin/libggml-cuda.so" ] && [ -f "$LLAMA/build/ggml/cmake_install.cmake" ] ||
   { echo "no Kepler build in $LLAMA/build (run scripts/build.sh first)"; exit 2; }
+# CUDA 10.2: the toolkit build.sh used (the installed ggml libraries carry no RPATH, so whisper-cli's own RPATH must
+# point at the same CUDA libraries); a different CUDA_DIR argument is refused
+BUILT_CUDA=$(sed -n 's/^CUDAToolkit_ROOT:[A-Z]*=//p' "$LLAMA/build/CMakeCache.txt")
+[ -d "$BUILT_CUDA/lib64" ] || { echo "the CUDA toolkit build.sh used ('$BUILT_CUDA') is gone"; exit 2; }
+CUDA_DIR=$(cd "${2:-$BUILT_CUDA}" && pwd -P)
+[ "$CUDA_DIR" = "$(cd "$BUILT_CUDA" && pwd -P)" ] ||
+  { echo "CUDA_DIR $CUDA_DIR is not the toolkit build.sh used ($BUILT_CUDA)"; exit 2; }
 
 # 1. install only the ggml part of the llama.cpp build (headers, libraries, CMake package) into WORK_DIR/ggml
 G=$WORK/ggml
@@ -49,10 +55,17 @@ cmake -S "$S" -B "$S/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
 cmake --build "$S/build" -j "$JOBS" --target whisper-cli whisper-bench
 
-# 4. it must load the Kepler ggml-cuda, not another copy on the system
-lib=$(ldd "$S/build/bin/whisper-cli" | awk '/libggml-cuda/ {print $3}')
+# 4. it must load the Kepler ggml-cuda and build.sh's CUDA libraries, not other copies on the system
+links=$(ldd "$S/build/bin/whisper-cli")
+if echo "$links" | grep -q 'not found'; then echo "$links" | grep 'not found'; exit 4; fi
+lib=$(echo "$links" | awk '/libggml-cuda/ {print $3}')
 case "$lib" in
-  "$G/lib/libggml-cuda.so"*) ;;
+  "$G/lib/libggml-cuda.so."[0-9]*) ;;
   *) echo "whisper-cli loads ggml-cuda from '$lib', not $G/lib"; exit 4;;
 esac
+for c in libcudart libcublas; do
+  p=$(echo "$links" | awk -v c="$c" '$1 ~ "^"c"\\." {print $3}')
+  [ -n "$p" ] && [ "$(cd "$(dirname "$p")" && pwd -P)" = "$(cd "$CUDA_DIR/lib64" && pwd -P)" ] ||
+    { echo "whisper-cli loads $c from '$p', not $CUDA_DIR/lib64"; exit 4; }
+done
 echo "built: $S/build/bin/whisper-cli (ggml-cuda from $G/lib)"

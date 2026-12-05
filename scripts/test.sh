@@ -152,7 +152,7 @@ if [ -n "${WHISPER_MODEL:-}" ]; then
     fail=1; echo "  $W missing (run scripts/build-whisper.sh)"
   else
     lib=$(ldd "$W" | awk '/libggml-cuda/ {print $3}')
-    case "$lib" in */ggml/lib/libggml-cuda.so*) ;; *) fail=1; echo "  whisper-cli loads ggml-cuda from '$lib'";; esac
+    case "$lib" in "$(cd "$WORK" && pwd)/ggml/lib/libggml-cuda.so."[0-9]*) ;; *) fail=1; echo "  whisper-cli loads ggml-cuda from '$lib'";; esac
     # -nfa: this build has no flash attention; greedy decoding (-bs 1 -bo 1) as in the published timings
     t0=$(date +%s.%N); out=$("$W" -m "$WHISPER_MODEL" -f "$WS/samples/jfk.wav" -t 1 -nfa -bs 1 -bo 1 2>&1); rc=$?
     t1=$(date +%s.%N)
