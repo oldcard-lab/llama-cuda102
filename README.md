@@ -97,6 +97,25 @@ For benchmark metadata and optional diagnostic sampling of GPU clocks, activity,
 
 For a single-token matrix-vector change, run the Q4_K and Q8_0 decode check under the same exclusive GPU allocation. It measures each stock and Kepler path against a device-copy baseline and checks every output row. [Decode benchmark and measurements](docs/DECODE-MATVEC.md)
 
+### Speech: whisper.cpp
+
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) (speech to text) runs on the same Kepler backend without
+patches of its own. `scripts/build-whisper.sh` builds v1.9.5 (commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`)
+against the ggml from `scripts/build.sh`, instead of the copy bundled with whisper.cpp:
+
+```bash
+scripts/build-whisper.sh work ~/cuda-10.2       # after build.sh; installs ggml to work/ggml, builds whisper-cli
+wget -P work https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q8_0.bin
+echo "67a179f608ea6114bd3fdb9060e762b588a3fb3bd00c4387971be4d177958067  work/ggml-small.en-q8_0.bin" | sha256sum -c
+WHISPER_MODEL=work/ggml-small.en-q8_0.bin scripts/test.sh work ~/cuda-10.2   # adds a GPU transcription check
+work/whisper.cpp/build/bin/whisper-cli -m work/ggml-small.en-q8_0.bin -f audio.wav -nfa
+```
+
+Pass `-nfa` (no flash attention, as for llama.cpp). small.en q8_0 transcribes the 11-second sample clip in about
+2.6 s on the GTX 650 Ti and 1.5 s on the GTX 680, against 5.4 s for the CPU build on the same machine
+([measurements](docs/RESULTS.md#speech-whispercpp-195-built-against-this-ggml--nfa--bs-1--bo-1-11-s-clip)).
+Linux only so far; the Windows scripts do not build it yet.
+
 ### Windows
 
 Requirements: Windows 10/11 x64; an NVIDIA driver that supports CUDA 10.2 (version 441.22 or newer; the last Kepler

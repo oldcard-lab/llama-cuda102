@@ -5,6 +5,8 @@
 #   2. tools/mmvk-check: strict per-row checks of the Kepler matrix-vector kernels against an fp64 reference
 #      (NaN-poisoned output, bitwise repeat, every row within 2e-5), plain and weights-buffer mode.
 #   3. Optional: if MODEL=<path to a .gguf> is set, greedy text on the GPU vs the CPU, and llama-bench speed.
+#   4. Optional: if WHISPER_MODEL=<path to a whisper ggml .bin> is set, whisper.cpp from scripts/build-whisper.sh
+#      must transcribe its JFK sample clip on CUDA0 with the known sentence.
 # Usage: scripts/test.sh [WORK_DIR] [CUDA_DIR]      (same arguments as build.sh)
 #   scripts/test.sh --prompt-dispatch [WORK_DIR] [CUDA_DIR]
 #      with MODEL=<path to a .gguf> and RESULTS_DIR=<new output directory> set:
@@ -139,6 +141,27 @@ if [ -n "${MODEL:-}" ]; then
     echo "$out" | grep -E 'pp128|tg64'
     # both rows must be there: a run that printed only one of them did not measure the other
     { echo "$out" | grep -q 'pp128' && echo "$out" | grep -q 'tg64'; } || { fail=1; echo "  llama-bench: missing pp128 or tg64 row"; }
+  fi
+fi
+
+if [ -n "${WHISPER_MODEL:-}" ]; then
+  # 4. speech: whisper.cpp from scripts/build-whisper.sh transcribes its own 11 s sample clip on the GPU
+  echo "== 4. whisper: $WHISPER_MODEL"
+  WS=$(cd "$WORK" && pwd)/whisper.cpp; W=$WS/build/bin/whisper-cli
+  if [ ! -x "$W" ]; then
+    fail=1; echo "  $W missing (run scripts/build-whisper.sh)"
+  else
+    lib=$(ldd "$W" | awk '/libggml-cuda/ {print $3}')
+    case "$lib" in */ggml/lib/libggml-cuda.so*) ;; *) fail=1; echo "  whisper-cli loads ggml-cuda from '$lib'";; esac
+    # -nfa: this build has no flash attention; greedy decoding (-bs 1 -bo 1) as in the published timings
+    t0=$(date +%s.%N); out=$("$W" -m "$WHISPER_MODEL" -f "$WS/samples/jfk.wav" -t 1 -nfa -bs 1 -bo 1 2>&1); rc=$?
+    t1=$(date +%s.%N)
+    text=$(echo "$out" | grep -E '^\[' | sed 's/^\[[^]]*\] *//' | tr '\n' ' ')
+    echo "text: $text"; echo "wall: $(echo "$t1 $t0" | awk '{printf "%.2f", $1 - $2}') s (includes loading the model)"
+    [ "$rc" -eq 0 ] || { fail=1; echo "  whisper-cli exited $rc"; }
+    echo "$out" | grep -q 'using CUDA0 backend' || { fail=1; echo "  whisper-cli did not use the CUDA0 backend"; }
+    echo "$text" | tr 'A-Z' 'a-z' | tr -cd 'a-z ' | tr -s ' ' | grep -q 'ask not what your country can do for you' ||
+      { fail=1; echo "  transcript lacks the known sentence"; }
   fi
 fi
 
