@@ -3,6 +3,8 @@
     Correctness and speed check of a Windows build from scripts/build.ps1, on the Kepler GPU.
 .DESCRIPTION
     Runs test-backend-ops against CUDA0, strict per-row mmvk checks, and an optional model comparison/benchmark.
+    With WHISPER_MODEL set (a whisper ggml .bin), whisper.cpp from scripts/build-whisper.ps1 must transcribe its
+    JFK sample clip on CUDA0 with the known sentence.
     Also fails if the Windows System log records an NVIDIA driver fault or Display TDR during this run.
 .PARAMETER WorkDir
     Parent directory containing llama.cpp (default: work).
@@ -244,7 +246,42 @@ try {
         }
     }
 
-    Write-Output '== 4. GPU fault check'
+    if ($env:WHISPER_MODEL) {
+        # speech: whisper.cpp from scripts/build-whisper.ps1 transcribes its own 11 s sample clip on the GPU
+        Write-Output "== 4. whisper: $env:WHISPER_MODEL"
+        $wsrc = Join-Path $workPath 'whisper.cpp'
+        $wcli = Join-Path $wsrc 'build\bin\whisper-cli.exe'
+        if (-not (Test-Path -LiteralPath $wcli -PathType Leaf)) {
+            Write-Output "  $wcli missing (run scripts/build-whisper.ps1)"
+            $failed = $true
+        } else {
+            # the ggml-cuda.dll beside whisper-cli.exe (loaded first) must be the one this build made
+            $wantCuda = (Get-FileHash -LiteralPath (Join-Path $binDir 'ggml-cuda.dll') -Algorithm SHA256).Hash
+            $haveCuda = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $wcli) 'ggml-cuda.dll') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+            if ($wantCuda -ne $haveCuda) {
+                Write-Output '  ggml-cuda.dll beside whisper-cli.exe is not this build''s (rerun scripts/build-whisper.ps1)'
+                $failed = $true
+            }
+            # -nfa: this build has no flash attention; greedy decoding (-bs 1 -bo 1) as in the published timings
+            $wargs = @('-m', $env:WHISPER_MODEL, '-f', (Join-Path $wsrc 'samples\jfk.wav'), '-t', '1', '-nfa', '-bs', '1', '-bo', '1')
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $wout = @(& $wcli @wargs 2>&1 | ForEach-Object { [string]$_ })
+            $wexit = $LASTEXITCODE
+            $watch.Stop()
+            $wtext = (@($wout | Where-Object { $_ -match '^\[' } | ForEach-Object { $_ -replace '^\[[^\]]*\]\s*', '' }) -join ' ')
+            Write-Output "text: $wtext"
+            Write-Output ('wall: {0:N2} s (includes loading the model)' -f $watch.Elapsed.TotalSeconds)
+            if ($wexit -ne 0) { Write-Output "  whisper-cli exited $wexit"; $failed = $true }
+            if (-not ($wout -match 'using CUDA0 backend')) { Write-Output '  whisper-cli did not use the CUDA0 backend'; $failed = $true }
+            $norm = (($wtext.ToLowerInvariant() -replace '[^a-z ]', '') -replace '\s+', ' ')
+            if ($norm -notmatch 'ask not what your country can do for you') {
+                Write-Output '  transcript lacks the known sentence'
+                $failed = $true
+            }
+        }
+    }
+
+    Write-Output '== 5. GPU fault check'
     # Windows-only addition: preserve the nvlddmkm-any-event and Display 4101 rule.
     try {
         $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $startedAt } -ErrorAction Stop |

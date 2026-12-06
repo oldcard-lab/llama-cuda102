@@ -6,7 +6,7 @@ nothing here may contain private details (host names, user paths, tracker URLs, 
 - `patches/`: `git format-patch` series on llama.cpp v1.0.0 (b1b770d9). Regenerate from the development branch that
   carries all nine patches (the maintainers' notes name it), never hand-edit a patch.
   `patches/MANIFEST.json` must match (see below).
-- `scripts/`: install-cuda-10.2.sh, build.sh, build-whisper.sh (whisper.cpp v1.9.5 against the same ggml), test.sh: standalone, generic paths only.
+- `scripts/`: install-cuda-10.2.sh, build.sh, build-whisper.sh/.ps1 (whisper.cpp v1.9.5 against the same ggml), test.sh: standalone, generic paths only.
 - `tools/mmvk-check.cpp`: strict kernel checker used by scripts/test.sh.
 - `docs/`: RESULTS.md (numbers must come from a gated release), PROVENANCE.md, AI-USAGE.md, ARCH-CONSTRAINTS.md.
 

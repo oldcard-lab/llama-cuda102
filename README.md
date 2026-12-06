@@ -114,7 +114,15 @@ work/whisper.cpp/build/bin/whisper-cli -m work/ggml-small.en-q8_0.bin -f audio.w
 Pass `-nfa` (no flash attention, as for llama.cpp). small.en q8_0 transcribes the 11-second sample clip in 2.6-3.0 s
 on the GTX 650 Ti and about 1.5 s on the GTX 680, against 5.4 s for the CPU build on the same machine
 ([measurements](docs/RESULTS.md#speech-whispercpp-195-built-against-this-ggml--nfa--bs-1--bo-1-11-s-clip)).
-Linux only so far; the Windows scripts do not build it yet.
+On Windows, `scripts\build-whisper.ps1` does the same after `build.ps1` and copies the Kepler ggml DLLs beside
+`whisper-cli.exe`; like the other executables, it needs `C:\cuda-10.2\bin` on PATH:
+
+```powershell
+scripts\build-whisper.ps1 work C:\cuda-10.2
+Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q8_0.bin -OutFile work\ggml-small.en-q8_0.bin
+(Get-FileHash work\ggml-small.en-q8_0.bin).Hash -eq '67A179F608EA6114BD3FDB9060E762B588A3FB3BD00C4387971BE4D177958067'
+$env:WHISPER_MODEL = 'work\ggml-small.en-q8_0.bin'; scripts\test.ps1 work C:\cuda-10.2
+```
 
 ### Windows
 
