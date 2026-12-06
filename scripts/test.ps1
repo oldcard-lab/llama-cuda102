@@ -5,6 +5,8 @@
     Runs test-backend-ops against CUDA0, strict per-row mmvk checks, and an optional model comparison/benchmark.
     With WHISPER_MODEL set (a whisper ggml .bin), whisper.cpp from scripts/build-whisper.ps1 must transcribe its
     JFK sample clip on CUDA0 with the known sentence.
+    With SD_MODEL set (sd_turbo.safetensors), stable-diffusion.cpp from scripts/build-sd.ps1 must draw a one-step
+    image on CUDA0 that matches the CPU's by PSNR (SD_MIN_PSNR, default 28 dB).
     Also fails if the Windows System log records an NVIDIA driver fault or Display TDR during this run.
 .PARAMETER WorkDir
     Parent directory containing llama.cpp (default: work).
@@ -281,7 +283,81 @@ try {
         }
     }
 
-    Write-Output '== 5. GPU fault check'
+    if ($env:SD_MODEL) {
+        # images: stable-diffusion.cpp from scripts/build-sd.ps1 draws the same SD-Turbo image (one step, fixed seed)
+        # on CUDA0 and on the CPU; both decode in tiles, and the two must agree to SD_MIN_PSNR dB (not identical:
+        # that would mean both runs used one backend)
+        Write-Output "== 5. stable-diffusion: $env:SD_MODEL"
+        $sdcli = Join-Path $workPath 'stable-diffusion.cpp\build\bin\sd-cli.exe'
+        $minPsnr = if ($env:SD_MIN_PSNR) { [double]$env:SD_MIN_PSNR } else { 28.0 }
+        if (-not (Test-Path -LiteralPath $sdcli -PathType Leaf)) {
+            Write-Output "  $sdcli missing (run scripts/build-sd.ps1)"
+            $failed = $true
+        } else {
+            $sdWant = (Get-FileHash -LiteralPath (Join-Path $workPath 'ggml160-build\bin\ggml-cuda.dll') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+            $sdHave = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $sdcli) 'ggml-cuda.dll') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+            if (-not $sdWant -or $sdWant -ne $sdHave) {
+                Write-Output '  ggml-cuda.dll beside sd-cli.exe is not the GGML_MAX_NAME=160 build (rerun scripts/build-sd.ps1)'
+                $failed = $true
+            }
+            $sdOut = Join-Path ([IO.Path]::GetTempPath()) ("sdtest-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $sdOut | Out-Null
+            $sdArgs = @('-m', $env:SD_MODEL, '-p', 'a photograph of a red vintage car parked on a cobblestone street, golden hour',
+                '--steps', '1', '--cfg-scale', '1.0', '-s', '42', '-W', '512', '-H', '512', '--sampling-method', 'euler_a',
+                '--type', 'q8_0', '--flash-attn', 'off', '--vae-tiling')
+            $sdFail = $false
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $gpuLog = @(& $sdcli @sdArgs --backend cuda0 -o (Join-Path $sdOut 'gpu.png') 2>&1 | ForEach-Object { [string]$_ })
+            $gpuExit = $LASTEXITCODE
+            $watch.Stop()
+            $gpuLog | Set-Content -LiteralPath (Join-Path $sdOut 'gpu.log')
+            Write-Output ('GPU: {0:N1} s (includes loading the model)' -f $watch.Elapsed.TotalSeconds)
+            if ($gpuExit -ne 0) { Write-Output "  sd-cli on CUDA0 exited $gpuExit"; $sdFail = $true }
+            # only runs that use CUDA0 name it in info/warning lines (the CPU run lists the device at start-up only)
+            if (-not ($gpuLog | Where-Object { $_ -match '^\[[IW]\] .*CUDA0' })) { Write-Output '  sd-cli did not run on CUDA0'; $sdFail = $true }
+            $threads = if ($env:SD_THREADS) { $env:SD_THREADS } else { '3' }
+            $cpuLog = @(& $sdcli @sdArgs --backend cpu -t $threads -o (Join-Path $sdOut 'cpu.png') 2>&1 | ForEach-Object { [string]$_ })
+            $cpuExit = $LASTEXITCODE
+            $cpuLog | Set-Content -LiteralPath (Join-Path $sdOut 'cpu.log')
+            if ($cpuExit -ne 0) { Write-Output "  sd-cli on the CPU exited $cpuExit"; $sdFail = $true }
+            if ((Test-Path -LiteralPath (Join-Path $sdOut 'gpu.png')) -and (Test-Path -LiteralPath (Join-Path $sdOut 'cpu.png'))) {
+                Add-Type -AssemblyName System.Drawing
+                $pix = foreach ($n in @('gpu.png', 'cpu.png')) {
+                    $bmp = New-Object System.Drawing.Bitmap (Join-Path $sdOut $n)
+                    try {
+                        $rect = New-Object System.Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height
+                        $data = $bmp.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                        $buf = New-Object byte[] ($data.Stride * $bmp.Height)
+                        [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $buf, 0, $buf.Length)
+                        $bmp.UnlockBits($data)
+                        , @($bmp.Width, $bmp.Height, $data.Stride, $buf)
+                    } finally { $bmp.Dispose() }
+                }
+                if ($pix[0][0] -ne $pix[1][0] -or $pix[0][1] -ne $pix[1][1]) {
+                    Write-Output '  the GPU and CPU images differ in size'; $sdFail = $true
+                } else {
+                    $w = $pix[0][0]; $h = $pix[0][1]; $stride = $pix[0][2]; $a = $pix[0][3]; $b = $pix[1][3]
+                    [double]$sq = 0; [double]$ab = 0
+                    for ($y = 0; $y -lt $h; $y++) {
+                        $row = $y * $stride
+                        for ($i = $row; $i -lt $row + 3 * $w; $i++) { $d = [int]$a[$i] - [int]$b[$i]; $sq += $d * $d; $ab += [Math]::Abs($d) }
+                    }
+                    $count = 3 * $w * $h
+                    if ($sq -eq 0) {
+                        Write-Output '  the GPU image is identical to the CPU image: both runs used one backend'; $sdFail = $true
+                    } else {
+                        $psnr = 10 * [Math]::Log10(255 * 255 / ($sq / $count))
+                        Write-Output ('GPU vs CPU: PSNR {0:N2} dB, mean |diff| {1:N2} of 255 (need >= {2})' -f $psnr, ($ab / $count), $minPsnr)
+                        if ($psnr -lt $minPsnr) { Write-Output '  the GPU image is not close to the CPU image'; $sdFail = $true }
+                    }
+                }
+            }
+            if ($sdFail) { $failed = $true; Write-Output "  images and logs kept in $sdOut" }
+            else { Remove-Item -LiteralPath $sdOut -Recurse -Force }
+        }
+    }
+
+    Write-Output '== 6. GPU fault check'
     # Windows-only addition: preserve the nvlddmkm-any-event and Display 4101 rule.
     try {
         $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $startedAt } -ErrorAction Stop |
