@@ -345,8 +345,19 @@ from disk), and the GPU fault check logs no events.
 **GeForce GTX 650 Ti 1 GB** (Ubuntu, i5-6402P, 2026-12-06): SD-Turbo does not fit on the card, and
 stable-diffusion.cpp moves weights onto it piece by piece as each part runs (its log reports this as memory
 prechecks and "model manager" lines). The image step of `scripts/test.sh` passes at 31.4 dB. Warm wall time is
-34 s: text encoder 3.3 s, diffusion 3.5 s, tiled image decode 20 s; the full decoder dominates, and the TAESD
-decoder is not measured on this card. Building needs more than 4 GB of RAM for one stable-diffusion.cpp source
+34 s: text encoder 3.3 s, diffusion 3.5 s, tiled image decode 20 s; the full decoder dominates. With the TAESD
+decoder (same prompt and seed, q8_0, untiled):
+
+| Run | Text encoder | Diffusion | Image decode | Wall time | GPU memory |
+|---|---:|---:|---:|---:|---:|
+| CPU, 3 threads, TAESD, 1 step | 1.17 s | 7.19 s | 2.94 s | 15.3 s | - |
+| GPU, TAESD, 1 step | 2.77 s | 3.49 s | 1.50 s | 15.4 s | 837 MiB |
+| GPU, TAESD, 4 steps | 3.38 s | 13.71 s | 1.51 s | 25.5 s | 837 MiB |
+
+TAESD cuts the GPU image from 34 s to 15.4 s and agrees with the CPU's TAESD image at 30.0 dB (mean difference 3.9
+of 255); two GPU runs give identical images. On this card the GPU is no faster than the CPU end to end: diffusion
+runs 2.1x the CPU and the decode 2x, but moving weights onto the card makes the text encoder slower than on the
+CPU, and loading the model takes the rest. Building needs more than 4 GB of RAM for one stable-diffusion.cpp source
 file (`vocab.cpp`, which embeds about 140 MB of tokenizer tables), so on a machine with 8 GB build it with
 `JOBS=1`.
 

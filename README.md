@@ -159,7 +159,7 @@ taesd.safetensors`), against 38 s for the CPU (3 threads) on the same machine; t
 CPU. It uses about 1.5 GB of GPU memory: the full decoder does not fit untiled, and stable-diffusion.cpp falls back
 to tiles by itself (`--vae-tiling` asks for them up front). On the 1 GB GTX 650 Ti the model does not fit, and
 stable-diffusion.cpp moves weights onto the card part by part as it runs: the same image takes 34 s and still
-matches the CPU image. Windows on the GTX 680 takes 17.5 s. One stable-diffusion.cpp source file needs more than
+matches the CPU image. With TAESD it takes 15.4 s, which on that machine is no faster than its CPU. Windows on the GTX 680 takes 17.5 s. One stable-diffusion.cpp source file needs more than
 4 GB of RAM to compile, so build with `JOBS=1` on an 8 GB machine
 ([measurements](docs/RESULTS.md#images-stable-diffusioncpp-6f3aac65-built-against-this-ggml-with-ggml_max_name160)).
 SD-Turbo is under the Stability AI Community License and TAESD under MIT; read the model's terms before using it.
