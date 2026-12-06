@@ -185,13 +185,15 @@ if [ -n "${SD_MODEL:-}" ]; then
     t1=$(date +%s.%N)
     echo "GPU: $(echo "$t1 $t0" | awk '{printf "%.1f", $1 - $2}') s (includes loading the model)"
     [ "$rc" -eq 0 ] && [ -s "$O/gpu.png" ] || { sdfail=1; echo "  sd-cli on CUDA0 exited $rc"; tail -5 "$O/gpu.log"; }
+    grep -q 'model manager memory on CUDA0' "$O/gpu.log" || { sdfail=1; echo "  sd-cli did not put the model on CUDA0"; }
     "$SD" "${sdargs[@]}" --backend cpu -t "${SD_THREADS:-3}" -o "$O/cpu.png" > "$O/cpu.log" 2>&1 ||
       { sdfail=1; echo "  sd-cli on the CPU failed"; tail -5 "$O/cpu.log"; }
     if [ -s "$O/gpu.png" ] && [ -s "$O/cpu.png" ]; then
       r=$(python3 "$HERE/scripts/png_psnr.py" "$O/gpu.png" "$O/cpu.png") || { sdfail=1; r="? ?"; }
       echo "GPU vs CPU: PSNR ${r% *} dB, mean |diff| ${r#* } of 255 (need >= ${SD_MIN_PSNR:-28})"
-      echo "${r% *}" | awk -v m="${SD_MIN_PSNR:-28}" '$1 == "inf" || $1 + 0 >= m {ok=1} END {exit !ok}' ||
-        { sdfail=1; echo "  the GPU image differs from the CPU image"; }
+      # identical images (inf) mean both runs used the same backend: the GPU differs from the CPU by float rounding
+      echo "${r% *}" | awk -v m="${SD_MIN_PSNR:-28}" '$1 != "inf" && $1 + 0 >= m {ok=1} END {exit !ok}' ||
+        { sdfail=1; echo "  the GPU image is not close to the CPU image, or identical to it"; }
     fi
     if [ $sdfail -eq 0 ]; then rm -rf "$O"; else fail=1; echo "  images and logs kept in $O"; fi
   fi

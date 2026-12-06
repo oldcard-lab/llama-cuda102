@@ -130,7 +130,7 @@ $env:WHISPER_MODEL = 'work\ggml-small.en-q8_0.bin'; scripts\test.ps1 work C:\cud
 backend without patches of its own. `scripts/build-sd.sh` builds commit `6f3aac65c75655a78a07201433b9410a669f3040`
 (the project has no version tags) in its upstream-ggml mode. stable-diffusion.cpp needs ggml built with
 `GGML_MAX_NAME=160`, which changes ggml's binary interface, so the script builds a second copy of the same patched
-ggml into `work/ggml160` (with sd-cli, under 6 minutes on a 4-core i7-4770); the libraries llama.cpp and whisper.cpp use are not
+ggml into `work/ggml160` (with sd-cli, about 16 minutes on 3 cores of an i7-4770 without a compiler cache); the libraries llama.cpp and whisper.cpp use are not
 changed. Its own CUDA kernels (CUTLASS, int8) are not built in this mode; everything runs on this repository's
 backend. Linux only so far.
 
