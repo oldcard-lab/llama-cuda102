@@ -338,6 +338,18 @@ float rounding. Tiled decoding alone moves the CPU image by about as much (27.4 
 buffer on top of the weights and does not fit in 2 GB. The `scripts/test.sh` image step (2026-12-06) measured
 31.4 dB (mean difference 3.0 of 255) between the tiled GPU and tiled CPU images, against its 28 dB floor.
 
+**Windows 11, same GTX 680** (driver 456.71 WDDM, 2026-12-06): `scripts\build-sd.ps1` and the `scripts\test.ps1` image
+step pass with the same 31.4 dB; the GPU image takes 17.5 s warm (25.6 s on the first run, which reads the model
+from disk), and the GPU fault check logs no events.
+
+**GeForce GTX 650 Ti 1 GB** (Ubuntu, i5-6402P, 2026-12-06): SD-Turbo does not fit on the card, and
+stable-diffusion.cpp moves weights onto it piece by piece as each part runs (its log reports this as memory
+prechecks and "model manager" lines). The image step of `scripts/test.sh` passes at 31.4 dB. Warm wall time is
+34 s: text encoder 3.3 s, diffusion 3.5 s, tiled image decode 20 s; the full decoder dominates, and the TAESD
+decoder is not measured on this card. Building needs more than 4 GB of RAM for one stable-diffusion.cpp source
+file (`vocab.cpp`, which embeds about 140 MB of tokenizer tables), so on a machine with 8 GB build it with
+`JOBS=1`.
+
 ### Vision (YOLO-class detection, 416x416, one stream, inference only)
 
 | Detector | This build (ggml, GPU) | OpenCV 4.12 + cuDNN 7.6.5 (GPU) | OpenVINO 2026.4, 3 CPU cores |

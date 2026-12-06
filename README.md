@@ -132,7 +132,7 @@ backend without patches of its own. `scripts/build-sd.sh` builds commit `6f3aac6
 `GGML_MAX_NAME=160`, which changes ggml's binary interface, so the script builds a second copy of the same patched
 ggml into `work/ggml160` (with sd-cli, about 16 minutes on 3 cores of an i7-4770 without a compiler cache); the libraries llama.cpp and whisper.cpp use are not
 changed. Its own CUDA kernels (CUTLASS, int8) are not built in this mode; everything runs on this repository's
-backend. Linux only so far.
+backend.
 
 ```bash
 scripts/build-sd.sh work ~/cuda-10.2            # after build.sh; builds work/ggml160 and sd-cli
@@ -143,11 +143,24 @@ work/stable-diffusion.cpp/build/bin/sd-cli -m work/sd_turbo.safetensors -p "a re
   --steps 1 --cfg-scale 1.0 --type q8_0 --flash-attn off -o car.png
 ```
 
+On Windows, `scripts\build-sd.ps1` does the same after `build.ps1` and copies the `GGML_MAX_NAME=160` ggml DLLs
+beside `sd-cli.exe`; run it with `C:\cuda-10.2\bin` on PATH:
+
+```powershell
+scripts\build-sd.ps1 work C:\cuda-10.2
+Invoke-WebRequest https://huggingface.co/stabilityai/sd-turbo/resolve/main/sd_turbo.safetensors -OutFile work\sd_turbo.safetensors -UseBasicParsing
+(Get-FileHash work\sd_turbo.safetensors).Hash -eq '3F067A1B943CF162F2B8F8588F6CF5824BD5B4C7D1D88D87164B9CA123616549'
+$env:SD_MODEL = 'work\sd_turbo.safetensors'; scripts\test.ps1 work C:\cuda-10.2
+```
+
 Pass `--flash-attn off`. On the GTX 680 (2 GB), SD-Turbo draws a 512x512 image in one step in 15.8 s with its full
 image decoder and 7.6 s with the small [TAESD](https://huggingface.co/madebyollin/taesd) decoder (`--taesd
 taesd.safetensors`), against 38 s for the CPU (3 threads) on the same machine; the diffusion step itself is 4.4x the
 CPU. It uses about 1.5 GB of GPU memory: the full decoder does not fit untiled, and stable-diffusion.cpp falls back
-to tiles by itself (`--vae-tiling` asks for them up front). The 1 GB GTX 650 Ti is not tested
+to tiles by itself (`--vae-tiling` asks for them up front). On the 1 GB GTX 650 Ti the model does not fit, and
+stable-diffusion.cpp moves weights onto the card part by part as it runs: the same image takes 34 s and still
+matches the CPU image. Windows on the GTX 680 takes 17.5 s. One stable-diffusion.cpp source file needs more than
+4 GB of RAM to compile, so build with `JOBS=1` on an 8 GB machine
 ([measurements](docs/RESULTS.md#images-stable-diffusioncpp-6f3aac65-built-against-this-ggml-with-ggml_max_name160)).
 SD-Turbo is under the Stability AI Community License and TAESD under MIT; read the model's terms before using it.
 
