@@ -119,7 +119,7 @@ On Windows, `scripts\build-whisper.ps1` does the same after `build.ps1` and copi
 
 ```powershell
 scripts\build-whisper.ps1 work C:\cuda-10.2
-Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q8_0.bin -OutFile work\ggml-small.en-q8_0.bin
+Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q8_0.bin -OutFile work\ggml-small.en-q8_0.bin -UseBasicParsing
 (Get-FileHash work\ggml-small.en-q8_0.bin).Hash -eq '67A179F608EA6114BD3FDB9060E762B588A3FB3BD00C4387971BE4D177958067'
 $env:WHISPER_MODEL = 'work\ggml-small.en-q8_0.bin'; scripts\test.ps1 work C:\cuda-10.2
 ```

@@ -258,7 +258,7 @@ try {
             # the ggml-cuda.dll beside whisper-cli.exe (loaded first) must be the one this build made
             $wantCuda = (Get-FileHash -LiteralPath (Join-Path $binDir 'ggml-cuda.dll') -Algorithm SHA256).Hash
             $haveCuda = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $wcli) 'ggml-cuda.dll') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-            if ($wantCuda -ne $haveCuda) {
+            if (-not $wantCuda -or $wantCuda -ne $haveCuda) {
                 Write-Output '  ggml-cuda.dll beside whisper-cli.exe is not this build''s (rerun scripts/build-whisper.ps1)'
                 $failed = $true
             }
