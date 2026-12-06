@@ -7,6 +7,8 @@
 #   3. Optional: if MODEL=<path to a .gguf> is set, greedy text on the GPU vs the CPU, and llama-bench speed.
 #   4. Optional: if WHISPER_MODEL=<path to a whisper ggml .bin> is set, whisper.cpp from scripts/build-whisper.sh
 #      must transcribe its JFK sample clip on CUDA0 with the known sentence.
+#   5. Optional: if SD_MODEL=<path to sd_turbo.safetensors> is set, stable-diffusion.cpp from scripts/build-sd.sh
+#      must draw a one-step image on CUDA0 that matches the CPU's by PSNR (SD_MIN_PSNR, default 28 dB; takes ~1 min).
 # Usage: scripts/test.sh [WORK_DIR] [CUDA_DIR]      (same arguments as build.sh)
 #   scripts/test.sh --prompt-dispatch [WORK_DIR] [CUDA_DIR]
 #      with MODEL=<path to a .gguf> and RESULTS_DIR=<new output directory> set:
@@ -162,6 +164,36 @@ if [ -n "${WHISPER_MODEL:-}" ]; then
     echo "$out" | grep -q 'using CUDA0 backend' || { fail=1; echo "  whisper-cli did not use the CUDA0 backend"; }
     echo "$text" | tr 'A-Z' 'a-z' | tr -cd 'a-z ' | tr -s ' ' | grep -q 'ask not what your country can do for you' ||
       { fail=1; echo "  transcript lacks the known sentence"; }
+  fi
+fi
+
+if [ -n "${SD_MODEL:-}" ]; then
+  # 5. images: stable-diffusion.cpp from scripts/build-sd.sh draws the same SD-Turbo image (one step, fixed seed)
+  #    on CUDA0 and on the CPU; the two must agree to SD_MIN_PSNR dB. Both decode in tiles, so the comparison
+  #    measures the GPU and not the tiling; exact pixels differ by float rounding.
+  echo "== 5. stable-diffusion: $SD_MODEL"
+  SDW=$(cd "$WORK" && pwd); SD=$SDW/stable-diffusion.cpp/build/bin/sd-cli
+  if [ ! -x "$SD" ]; then
+    fail=1; echo "  $SD missing (run scripts/build-sd.sh)"
+  else
+    lib=$(ldd "$SD" | awk '/libggml-cuda/ {print $3}')
+    case "$lib" in "$SDW/ggml160/lib/libggml-cuda.so."[0-9]*) ;; *) fail=1; echo "  sd-cli loads ggml-cuda from '$lib'";; esac
+    O=$(mktemp -d); sdfail=0
+    sdargs=(-m "$SD_MODEL" -p "a photograph of a red vintage car parked on a cobblestone street, golden hour"
+      --steps 1 --cfg-scale 1.0 -s 42 -W 512 -H 512 --sampling-method euler_a --type q8_0 --flash-attn off --vae-tiling)
+    t0=$(date +%s.%N); "$SD" "${sdargs[@]}" --backend cuda0 -o "$O/gpu.png" > "$O/gpu.log" 2>&1; rc=$?
+    t1=$(date +%s.%N)
+    echo "GPU: $(echo "$t1 $t0" | awk '{printf "%.1f", $1 - $2}') s (includes loading the model)"
+    [ "$rc" -eq 0 ] && [ -s "$O/gpu.png" ] || { sdfail=1; echo "  sd-cli on CUDA0 exited $rc"; tail -5 "$O/gpu.log"; }
+    "$SD" "${sdargs[@]}" --backend cpu -t "${SD_THREADS:-3}" -o "$O/cpu.png" > "$O/cpu.log" 2>&1 ||
+      { sdfail=1; echo "  sd-cli on the CPU failed"; tail -5 "$O/cpu.log"; }
+    if [ -s "$O/gpu.png" ] && [ -s "$O/cpu.png" ]; then
+      r=$(python3 "$HERE/scripts/png_psnr.py" "$O/gpu.png" "$O/cpu.png") || { sdfail=1; r="? ?"; }
+      echo "GPU vs CPU: PSNR ${r% *} dB, mean |diff| ${r#* } of 255 (need >= ${SD_MIN_PSNR:-28})"
+      echo "${r% *}" | awk -v m="${SD_MIN_PSNR:-28}" '$1 == "inf" || $1 + 0 >= m {ok=1} END {exit !ok}' ||
+        { sdfail=1; echo "  the GPU image differs from the CPU image"; }
+    fi
+    if [ $sdfail -eq 0 ]; then rm -rf "$O"; else fail=1; echo "  images and logs kept in $O"; fi
   fi
 fi
 
