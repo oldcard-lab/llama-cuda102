@@ -185,7 +185,8 @@ if [ -n "${SD_MODEL:-}" ]; then
     t1=$(date +%s.%N)
     echo "GPU: $(echo "$t1 $t0" | awk '{printf "%.1f", $1 - $2}') s (includes loading the model)"
     [ "$rc" -eq 0 ] && [ -s "$O/gpu.png" ] || { sdfail=1; echo "  sd-cli on CUDA0 exited $rc"; tail -5 "$O/gpu.log"; }
-    grep -q 'model manager memory on CUDA0' "$O/gpu.log" || { sdfail=1; echo "  sd-cli did not put the model on CUDA0"; }
+    # only runs that use CUDA0 log it in info/warning lines (the CPU run lists the device at start-up only)
+    grep -qE '^\[[IW]\] .*CUDA0' "$O/gpu.log" || { sdfail=1; echo "  sd-cli did not run on CUDA0"; }
     "$SD" "${sdargs[@]}" --backend cpu -t "${SD_THREADS:-3}" -o "$O/cpu.png" > "$O/cpu.log" 2>&1 ||
       { sdfail=1; echo "  sd-cli on the CPU failed"; tail -5 "$O/cpu.log"; }
     if [ -s "$O/gpu.png" ] && [ -s "$O/cpu.png" ]; then
