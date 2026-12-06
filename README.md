@@ -124,6 +124,33 @@ Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml
 $env:WHISPER_MODEL = 'work\ggml-small.en-q8_0.bin'; scripts\test.ps1 work C:\cuda-10.2
 ```
 
+### Images: stable-diffusion.cpp
+
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (text to image) also runs on the Kepler
+backend without patches of its own. `scripts/build-sd.sh` builds commit `6f3aac65c75655a78a07201433b9410a669f3040`
+(the project has no version tags) in its upstream-ggml mode. stable-diffusion.cpp needs ggml built with
+`GGML_MAX_NAME=160`, which changes ggml's binary interface, so the script builds a second copy of the same patched
+ggml into `work/ggml160` (with sd-cli, under 6 minutes on a 4-core i7-4770); the libraries llama.cpp and whisper.cpp use are not
+changed. Its own CUDA kernels (CUTLASS, int8) are not built in this mode; everything runs on this repository's
+backend. Linux only so far.
+
+```bash
+scripts/build-sd.sh work ~/cuda-10.2            # after build.sh; builds work/ggml160 and sd-cli
+wget -P work https://huggingface.co/stabilityai/sd-turbo/resolve/main/sd_turbo.safetensors
+echo "3f067a1b943cf162f2b8f8588f6cf5824bd5b4c7d1d88d87164b9ca123616549  work/sd_turbo.safetensors" | sha256sum -c
+SD_MODEL=work/sd_turbo.safetensors scripts/test.sh work ~/cuda-10.2   # adds a GPU-vs-CPU image check (~1 min)
+work/stable-diffusion.cpp/build/bin/sd-cli -m work/sd_turbo.safetensors -p "a red vintage car" \
+  --steps 1 --cfg-scale 1.0 --type q8_0 --flash-attn off -o car.png
+```
+
+Pass `--flash-attn off`. On the GTX 680 (2 GB), SD-Turbo draws a 512x512 image in one step in 15.8 s with its full
+image decoder and 7.6 s with the small [TAESD](https://huggingface.co/madebyollin/taesd) decoder (`--taesd
+taesd.safetensors`), against 38 s for the CPU (3 threads) on the same machine; the diffusion step itself is 4.4x the
+CPU. It uses about 1.5 GB of GPU memory: the full decoder does not fit untiled, and stable-diffusion.cpp falls back
+to tiles by itself (`--vae-tiling` asks for them up front). The 1 GB GTX 650 Ti is not tested
+([measurements](docs/RESULTS.md#images-stable-diffusioncpp-6f3aac65-built-against-this-ggml-with-ggml_max_name160)).
+SD-Turbo is under the Stability AI Community License and TAESD under MIT; read the model's terms before using it.
+
 ### Windows
 
 Requirements: Windows 10/11 x64; an NVIDIA driver that supports CUDA 10.2 (version 441.22 or newer; the last Kepler

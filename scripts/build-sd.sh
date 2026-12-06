@@ -40,7 +40,7 @@ LD="--ld-path=$(command -v ld.lld-$V) -Wl,--disable-new-dtags"
 
 # 1. the patched ggml again, with GGML_MAX_NAME=160 and otherwise build.sh's CUDA settings. llama.cpp's ggml/
 #    does not configure on its own, so the whole tree is configured in a separate build dir and only the four
-#    ggml libraries are built (about 10 minutes on 3 cores: the CUDA kernels are compiled again).
+#    ggml libraries are built (the CUDA kernels are compiled again; this script took under 6 minutes on 4 cores).
 GB=$WORK/ggml160-build; G=$WORK/ggml160
 cmake -S "$LLAMA" -B "$GB" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-$V -DCMAKE_CXX_COMPILER=clang++-$V \

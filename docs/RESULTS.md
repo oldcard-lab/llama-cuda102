@@ -317,6 +317,27 @@ enabled for batched prompts; `Qwen3-1.7B` still hits WDDM's 815 MiB cap during `
 The v1r3 gate measured base.en 1.32 s and small.en 3.05 s. (CPU build on the same machine: small.en 5.4 s. Whisper runs single-threaded here, so its wall time moves with
 other CPU load.)
 
+### Images (stable-diffusion.cpp 6f3aac65 built against this ggml with GGML_MAX_NAME=160)
+
+GeForce GTX 680 2 GB on Ubuntu 26.04, 2026-12-05. SD-Turbo, 512x512, seed 42, `euler_a`, `--cfg-scale 1.0`,
+`--flash-attn off`, weights quantized at load; wall time includes loading the 5.2 GB model file.
+
+| Run | Text encoder | Diffusion | Image decode | Wall time | GPU memory |
+|---|---:|---:|---:|---:|---:|
+| CPU, 3 threads, q8_0, full decoder | 0.96 s | 7.21 s | 27.7 s | 38.1 s | - |
+| GPU, q8_0, full decoder (tiled after running out of memory) | 1.15 s | 1.66 s | 8.81 s | 15.8 s | 1,461 MiB |
+| GPU, f16, full decoder `--vae-tiling` | 0.79 s | 1.66 s | 8.77 s | 14.7 s | 1,485 MiB |
+| GPU, q8_0, TAESD decoder, 1 step | 0.85 s | 1.65 s | 0.81 s | 7.6 s | 1,475 MiB |
+| GPU, q8_0, TAESD decoder, 4 steps | 1.04 s | 6.00 s | 0.81 s | 12.1 s | 1,477 MiB |
+| GPU, q8_0, full decoder tiled, 4 steps | 0.86 s | 6.01 s | 8.77 s | 19.9 s | 1,475 MiB |
+
+Correctness, by PSNR between images (higher is closer): GPU text encoder and diffusion with the decoder on the CPU
+against the all-CPU image, both untiled, 32.5 dB (mean difference 2.7 of 255), so the GPU agrees with the CPU up to
+float rounding. Tiled decoding alone moves the CPU image by about as much (27.4 dB against untiled), which is why
+`scripts/test.sh` decodes both images in tiles before comparing them. The untiled full decoder wants a 1,664 MiB
+buffer on top of the weights and does not fit in 2 GB. The `scripts/test.sh` image step (2026-12-06) measured
+31.4 dB (mean difference 3.0 of 255) between the tiled GPU and tiled CPU images, against its 28 dB floor.
+
 ### Vision (YOLO-class detection, 416x416, one stream, inference only)
 
 | Detector | This build (ggml, GPU) | OpenCV 4.12 + cuDNN 7.6.5 (GPU) | OpenVINO 2026.4, 3 CPU cores |
