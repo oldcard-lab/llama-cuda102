@@ -1,0 +1,152 @@
+From a744bc6d84832fd9e8150e35d87ba774977295b1 Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Sun, 13 Dec 2026 17:34:11 +0000
+Subject: [PATCH] cuda: CONV_2D as im2col + cuBLAS SGEMM below Maxwell
+
+Without tensor cores or fast f16, CONV_2D runs a direct kernel with one
+thread per output element. On a GTX 650 Ti it made an InsightFace run
+slower than the CPU (SCRFD det_10g at 640x640 1.8 s per image, ArcFace r50
+0.87 s per face).
+
+On devices below Maxwell, CONV_2D now runs the backend's own f32 im2col of
+one batch image into a pool buffer and one cublasSgemm per image; f16
+kernels are converted to f32 first. The direct kernel stays in use when the
+scratch (column buffer plus converted kernel) would exceed 256 MiB or is not
+free on the device, or when coordinates come near int range.
+GGML_CUDA_KEPLER_CONV2D=direct keeps the direct kernel.
+
+Padded taps multiply a zero column entry, as in the CPU backend's
+im2col + GEMM, so a non-finite weight on a padded tap gives NaN here and on
+the CPU, where the direct kernel skips the tap.
+
+GTX 650 Ti, against GGML_CUDA_KEPLER_CONV2D=direct:
+- SCRFD det_10g 640x640: 1768 -> 233 ms per image (CPU, 3 threads: 462 ms)
+- ArcFace w600k_r50: 869 -> 62 ms per face (CPU: 159 ms)
+- face embeddings vs onnxruntime unchanged (cosine 0.99978-0.99991)
+- test-backend-ops CONV_2D: 2006/2006 OK on both paths
+---
+ ggml/src/ggml-cuda/conv2d.cu  | 61 +++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/im2col.cu  |  8 +++++
+ ggml/src/ggml-cuda/im2col.cuh |  5 +++
+ 3 files changed, 74 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/conv2d.cu b/ggml/src/ggml-cuda/conv2d.cu
+index c5e1836..87773d6 100644
+--- a/ggml/src/ggml-cuda/conv2d.cu
++++ b/ggml/src/ggml-cuda/conv2d.cu
+@@ -1,4 +1,5 @@
+ #include "conv2d.cuh"
++#include "im2col.cuh"
+ #include "convert.cuh"
+ #include "mma.cuh"
+ 
+@@ -331,6 +332,63 @@ static void conv2d_cuda_f32(const float * X_D, const float * K_D, float * Y_D, c
+     conv2d_cuda<float>(X_D, K_D, Y_D, P, st);
+ }
+ 
++// Kepler (and older): CONV_2D as f32 im2col + one cublasSgemm per batch image. The direct kernel below runs one thread per
++// output element and was ~8x slower than im2col + MUL_MAT on a GTX 650 Ti (SCRFD, ArcFace). Returns false to keep the direct
++// kernel (env GGML_CUDA_KEPLER_CONV2D=direct, scratch over 256 MiB or not free on the device, or extents near int
++// range). Padded taps multiply a zero column entry like the CPU backend's im2col + GEMM, so a non-finite weight on a
++// padded tap gives NaN here and on the CPU, where the direct kernel skips the tap.
++static bool ggml_cuda_conv2d_kepler_gemm(ggml_backend_cuda_context & ctx, const ggml_tensor * kernel,
++                                        const float * X_D, float * Y_D, const conv_params & P) {
++    static const bool off = [] {
++        const char * e = getenv("GGML_CUDA_KEPLER_CONV2D");
++        return e != nullptr && strcmp(e, "direct") == 0;
++    }();
++    if (off || ggml_cuda_info().devices[ctx.device].cc >= 500 /* Maxwell */) {
++        return false;
++    }
++    const int64_t K = P.IC * P.KH * P.KW;   // reduction length
++    const int64_t positions = P.OW * P.OH;  // outputs per channel and image
++    // The im2col kernels compute coordinates in int: keep every coordinate and extent well inside int range.
++    const int64_t half_int = INT_MAX / 2;
++    if (K <= 0 || positions <= 0 || K > INT_MAX || positions > INT_MAX || P.OC > INT_MAX ||
++        P.ST_X <= 0 || P.ST_Y <= 0 || P.DL_X <= 0 || P.DL_Y <= 0 || P.PD_X < 0 || P.PD_Y < 0 ||
++        P.PD_X > half_int || P.PD_Y > half_int || P.IW > half_int || P.IH > half_int ||
++        (P.OW - 1) * P.ST_X + (P.KW - 1) * P.DL_X > half_int || (P.OH - 1) * P.ST_Y + (P.KH - 1) * P.DL_Y > half_int) {
++        return false;
++    }
++    // Scratch: the column buffer plus, for f16 kernels, an f32 copy of the kernel. Bounded, and only when the device
++    // has that much free (the pool aborts on a failed allocation; the direct kernel needs no scratch).
++    const size_t scratch = size_t(K * positions) * sizeof(float) +
++                           (kernel->type == GGML_TYPE_F16 ? size_t(ggml_nelements(kernel)) * sizeof(float) : 0);
++    if (scratch > (size_t(256) << 20)) {
++        return false;
++    }
++    size_t free_b = 0, total_b = 0;
++    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess || free_b < scratch + (size_t(32) << 20)) {
++        (void) cudaGetLastError();
++        return false;
++    }
++    cudaStream_t st = ctx.stream();
++    const float * K_f32 = (const float *) kernel->data;
++    ggml_cuda_pool_alloc<float> k_conv(ctx.pool());
++    if (kernel->type == GGML_TYPE_F16) {
++        k_conv.alloc(ggml_nelements(kernel));
++        ggml_get_to_fp32_cuda(GGML_TYPE_F16)(kernel->data, k_conv.get(), ggml_nelements(kernel), st);
++        K_f32 = k_conv.get();
++    }
++    ggml_cuda_pool_alloc<float> cols(ctx.pool(), K * positions);
++    cublasHandle_t cublas_h = ctx.cublas_handle();
++    const float alpha = 1.0f, beta = 0.0f;
++    for (int64_t n = 0; n < P.B; ++n) {
++        // cols: [K, positions] column-major (K fastest); kernel: [K, OC]; Y_n: [positions, OC] (W fastest per channel).
++        ggml_cuda_im2col_2d_f32(X_D + n * P.IC * P.IH * P.IW, cols.get(), P.IW, P.IH, P.OW, P.OH, P.KW, P.KH, P.IC, 1,
++                                P.IH * P.IW, P.IC * P.IH * P.IW, P.ST_X, P.ST_Y, P.PD_X, P.PD_Y, P.DL_X, P.DL_Y, st);
++        CUBLAS_CHECK(cublasSgemm(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N, int(positions), int(P.OC), int(K), &alpha,
++                                 cols.get(), int(K), K_f32, int(K), &beta, Y_D + n * P.OC * positions, int(positions)));
++    }
++    return true;
++}
++
+ void ggml_cuda_op_conv2d(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * kernel = dst->src[0];
+     const ggml_tensor * input  = dst->src[1];
+@@ -371,6 +429,9 @@ void ggml_cuda_op_conv2d(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     const int64_t total  = B * OC * OH * OW;
+     conv_params   params = { IW, IH, OW, OH, KW, KH, ST_X, ST_Y, PD_X, PD_Y, DL_X, DL_Y, IC, OC, B, total };
++    if (ggml_cuda_conv2d_kepler_gemm(ctx, kernel, X_D, Y_D, params)) {
++        return;
++    }
+ 
+     const auto & device = ggml_cuda_info().devices[ctx.device];
+     const bool   use_mma =
+diff --git a/ggml/src/ggml-cuda/im2col.cu b/ggml/src/ggml-cuda/im2col.cu
+index fce4d59..581ffef 100644
+--- a/ggml/src/ggml-cuda/im2col.cu
++++ b/ggml/src/ggml-cuda/im2col.cu
+@@ -243,6 +243,14 @@ static void im2col_cuda_f32(const float * x, float * dst,
+     im2col_cuda<float>(x, dst, IW, IH, OW, OH, KW, KH, IC, N, IC_IH_IW, IH_IW, s0, s1, p0, p1, d0, d1, stream);
+ }
+ 
++void ggml_cuda_im2col_2d_f32(const float * x, float * dst, int64_t IW, int64_t IH, int64_t OW, int64_t OH,
++    int64_t KW, int64_t KH, int64_t IC, int64_t N, int64_t channel_stride, int64_t batch_stride,
++    int s0, int s1, int p0, int p1, int d0, int d1, cudaStream_t stream) {
++    // im2col_cuda names its stride arguments IC_IH_IW (per channel) and IH_IW (per batch), as ggml_cuda_op_im2col
++    // passes them.
++    im2col_cuda_f32(x, dst, IW, IH, OW, OH, KW, KH, IC, N, channel_stride, batch_stride, s0, s1, p0, p1, d0, d1, stream);
++}
++
+ void ggml_cuda_op_im2col(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+     const ggml_tensor * src1 = dst->src[1];
+diff --git a/ggml/src/ggml-cuda/im2col.cuh b/ggml/src/ggml-cuda/im2col.cuh
+index 2da1223..45aea5d 100644
+--- a/ggml/src/ggml-cuda/im2col.cuh
++++ b/ggml/src/ggml-cuda/im2col.cuh
+@@ -3,4 +3,9 @@
+ #define CUDA_IM2COL_BLOCK_SIZE 256
+ 
+ void ggml_cuda_op_im2col(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
++// 2-D f32 im2col of a [IW, IH, IC, N] input with channel stride IH_IW_stride and batch stride batch_stride (in
++// floats) into [IC*KH*KW, OW, OH, N] (used by CONV_2D on Kepler).
++void ggml_cuda_im2col_2d_f32(const float * x, float * dst, int64_t IW, int64_t IH, int64_t OW, int64_t OH,
++    int64_t KW, int64_t KH, int64_t IC, int64_t N, int64_t channel_stride, int64_t batch_stride,
++    int s0, int s1, int p0, int p1, int d0, int d1, cudaStream_t stream);
+ void ggml_cuda_op_im2col_3d(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
+-- 
+2.53.0
+

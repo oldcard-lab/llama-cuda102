@@ -46,7 +46,11 @@
     {
       "file": "0011-cuda-run-the-Kepler-matrix-vector-kernels-per-column.patch",
       "sha256": "958c616aa9252f0dd88e98aeb768986502fbd999ec0a807b2d357c578dcdfd42"
+    },
+    {
+      "file": "0012-cuda-CONV_2D-as-im2col-cuBLAS-SGEMM-below-Maxwell.patch",
+      "sha256": "f0289bb8c5bd65463cbd8136348fc030b280a03f78caecce3bf1059a9f94a6ab"
     }
   ],
-  "tree": "1950ae8455beb0ca8e1f70f90b5abef4bf74ce61"
+  "tree": "e4e8776b1bc3dcead1b2b153b30447941b6b9725"
 }

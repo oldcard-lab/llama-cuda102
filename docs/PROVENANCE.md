@@ -15,6 +15,7 @@
 | 0009 | Optional lean CUDA module (`GGML_CUDA_KEPLER_LEAN`, off by default; the Windows build turns it on): leaves out the FlashAttention, mmf and mmq kernels, which `sm_30` never runs with FlashAttention off, and links stubs that report them unsupported | this project |
 | 0010 | Faster short prompt passes on Kepler: a 64x16 `mmgk` tile for 9-16-column batches, an unrolled dequantize fill for Q8_0/Q4_0/Q5_0, a flat `pad_f32` kernel, and an opt-in switch for small batches | this project |
 | 0011 | Kepler matrix-vector kernels once per column for 2-8-column batches (parallel-slot decoding, short prompts); `GGML_CUDA_KEPLER_MMV_NCOLS` | this project |
+| 0012 | CONV_2D as im2col + cuBLAS SGEMM below Maxwell; `GGML_CUDA_KEPLER_CONV2D` | this project |
 
 ## How the port was forward-ported
 
@@ -69,7 +70,7 @@ The Linux timing matrix used release v1r4, build 0937543. Its CUDA backend SHA-2
 ## Source pin, 2026-12-04
 
 `patches/MANIFEST.json` records the upstream commit, each patch's SHA-256 and the Git tree that `git am --keep-cr` of
-patches 0001-0011 produces (0001-0009 until 2026-12-13); `scripts/check_series.py` checks it. Release builds now refuse any other source tree, so
+patches 0001-0012 produces (0001-0009 until 2026-12-13); `scripts/check_series.py` checks it. Release builds now refuse any other source tree, so
 a gated release is the published code. The first such release, v1r6, passed the full Linux release gate on the GTX
 680 ([results](RESULTS.md#geforce-gtx-680-on-linux-2026-12-02)). The earlier v1r5 Linux build differed from patches
 0001-0009 in three build files of the optional lean CUDA module, which is off on Linux.

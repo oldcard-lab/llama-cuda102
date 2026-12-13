@@ -35,6 +35,7 @@ that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the
   98 (`GGML_CUDA_KEPLER_PP_N16=wide`, `GGML_CUDA_KEPLER_PP_FILL=1` and `GGML_CUDA_PAD_FLAT=0` restore the previous
   behavior; opt-in `GGML_CUDA_KEPLER_PP_MIN_N=9` sends 2-8-token batches to the int8-activation matrix-vector path).
   Patch 0011 runs the Kepler matrix-vector kernels once per column for batches of 2-8 columns (parallel-slot decoding, 2-8-token prompt passes), which had fallen through to the slow 8-column prompt kernel: on the GTX 650 Ti, two parallel sequences of Qwen3-0.6B Q4_K_M decode at 51.9 tokens/s in total instead of 11.0 (`GGML_CUDA_KEPLER_MMV_NCOLS=0` restores the previous routing).
+  Patch 0012 runs CONV_2D as the backend's own im2col followed by one cuBLAS SGEMM per image on GPUs below Maxwell instead of the direct kernel with one thread per output element: on the GTX 650 Ti, InsightFace SCRFD (det_10g, 640x640) runs in 233 ms per image instead of 1768, and ArcFace (w600k_r50) in 62 ms per face instead of 869, faster than a 3-thread CPU run (462 and 159 ms), with unchanged embeddings; shapes whose scratch would exceed 256 MiB keep the direct kernel (`GGML_CUDA_KEPLER_CONV2D=direct` keeps it always).
 - **A Kepler im2col** for convolution models (YOLO-class detectors), 18% faster per frame.
 - A **FunctionGemma** tool-call parser for `llama-server --jinja`.
 
