@@ -42,7 +42,11 @@
     {
       "file": "0010-cuda-faster-short-prompt-passes-on-Kepler-16-column-.patch",
       "sha256": "fb55b8da0c527c406b0997698ec9bdf7c342f8fa570797a7fe38cc78f0fd3990"
+    },
+    {
+      "file": "0011-cuda-run-the-Kepler-matrix-vector-kernels-per-column.patch",
+      "sha256": "958c616aa9252f0dd88e98aeb768986502fbd999ec0a807b2d357c578dcdfd42"
     }
   ],
-  "tree": "cf71f224476b9d77fe540706fbfe4ea63377458d"
+  "tree": "1950ae8455beb0ca8e1f70f90b5abef4bf74ce61"
 }

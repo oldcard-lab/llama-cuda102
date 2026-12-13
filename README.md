@@ -34,6 +34,7 @@ that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the
   Qwen3-1.7B Q3_K_S runs at 26.5 tokens/s instead of 19.8, and the bge-reranker-v2-m3 Q8_0 reranker at 153 instead of
   98 (`GGML_CUDA_KEPLER_PP_N16=wide`, `GGML_CUDA_KEPLER_PP_FILL=1` and `GGML_CUDA_PAD_FLAT=0` restore the previous
   behavior; opt-in `GGML_CUDA_KEPLER_PP_MIN_N=9` sends 2-8-token batches to the int8-activation matrix-vector path).
+  Patch 0011 runs the Kepler matrix-vector kernels once per column for batches of 2-8 columns (parallel-slot decoding, 2-8-token prompt passes), which had fallen through to the slow 8-column prompt kernel: on the GTX 650 Ti, two parallel sequences of Qwen3-0.6B Q4_K_M decode at 51.9 tokens/s in total instead of 11.0 (`GGML_CUDA_KEPLER_MMV_NCOLS=0` restores the previous routing).
 - **A Kepler im2col** for convolution models (YOLO-class detectors), 18% faster per frame.
 - A **FunctionGemma** tool-call parser for `llama-server --jinja`.
 

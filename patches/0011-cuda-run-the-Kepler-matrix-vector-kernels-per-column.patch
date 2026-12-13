@@ -1,0 +1,109 @@
+From 754f2fb1b90c6c3d1478a09d48f68a122592a90b Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Sun, 13 Dec 2026 08:57:41 +0000
+Subject: [PATCH] cuda: run the Kepler matrix-vector kernels per column for 2-8
+ columns
+
+The Kepler matrix-vector kernels (mmvk) took one column, except Q3_K, which
+has its own multi-column kernels. Batches of 2-8 columns (parallel-slot
+decoding, 2-8-token prompt passes) fell through to the prompt GEMM's 8-column
+kernel, which re-reads the weights for each block of 8 rows and is slow at
+these sizes: with two parallel sequences a GTX 550 Ti decoded Qwen3-0.6B
+Q4_K_M at 8.4 tokens/s in total, against 35.9 for one sequence.
+
+For 2 to n columns the shape check now accepts the batch, and
+ggml_cuda_mul_mat_vec_kepler runs the single-column kernel once per column
+on column views. Each column takes exactly the single-token decode kernel.
+n is 5 for Q8_0, Q4_0 and Q5_0, whose 8-column GEMM kernel is faster above
+that, and 8 for the other types. GGML_CUDA_KEPLER_MMV_NCOLS=n sets n for
+every type; 0 restores the previous routing.
+
+llama-batched-bench, decode tokens/s in total, before -> after:
+  GTX 550 Ti, Qwen3-0.6B Q4_K_M:  2 sequences 8.4 -> 36.9, 8: 28.5 -> 37.7
+  GTX 550 Ti, LFM2.5-350M Q4_K_M: 2 sequences 14.3 -> 71.1
+  GTX 650 Ti, Qwen3-0.6B Q4_K_M:  2 sequences 11.0 -> 51.9, 8: 38.2 -> 53.8
+  GTX 650 Ti, LFM2.5-350M Q4_K_M: 2 sequences 18.7 -> 101.2
+llama-bench pp2: GTX 550 Ti Qwen3-0.6B Q4_K_M 10.3 -> 35.5, GTX 650 Ti
+13.2 -> 51.4; Q8_0 pp8 is unchanged on both cards (the cap). test-backend-ops
+MUL_MAT passes 2349/2349 (GTX 550 Ti) and 2436/2436 (GTX 650 Ti).
+---
+ ggml/src/ggml-cuda/mmvk.cu | 47 +++++++++++++++++++++++++++++++++++---
+ 1 file changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvk.cu b/ggml/src/ggml-cuda/mmvk.cu
+index da4c90f..be067b6 100644
+--- a/ggml/src/ggml-cuda/mmvk.cu
++++ b/ggml/src/ggml-cuda/mmvk.cu
+@@ -3370,6 +3370,21 @@ static bool ggml_cuda_kepler_attn_enabled() {
+     return enabled;
+ }
+ 
++// Largest batch that runs the single-column kernels once per column. Q8_0, Q4_0 and Q5_0 stop at 5: above that the
++// prompt GEMM's 8-column kernel is faster for these cheap-to-dequantize types (GTX 550 Ti, Qwen3-0.6B Q8_0 pp6 29.0 vs
++// 31.2 t/s); the other types loop up to 8. GGML_CUDA_KEPLER_MMV_NCOLS=n sets the limit for every type (0 = off).
++static int mmvk_ncols_max(ggml_type type) {
++    static const int env_max = []() {
++        const char * env = std::getenv("GGML_CUDA_KEPLER_MMV_NCOLS");
++        if (env == nullptr || env[0] == '\0') return -1;
++        char * end = nullptr;
++        const long v = std::strtol(env, &end, 10);
++        return (end != env && *end == '\0' && v >= 0 && v <= 8) ? static_cast<int>(v) : -1;
++    }();
++    if (env_max >= 0) return env_max;
++    return (type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q4_0 || type == GGML_TYPE_Q5_0) ? 5 : 8;
++}
++
+ static bool ggml_cuda_mmvk_shape_supported(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst) {
+     if (src0 == nullptr || src1 == nullptr || dst == nullptr) {
+         return false;
+@@ -3397,11 +3412,19 @@ static bool ggml_cuda_mmvk_shape_supported(const ggml_tensor * src0, const ggml_
+     const int64_t ne2  = dst->ne[2];
+     const int64_t ne3  = dst->ne[3];
+ 
+-    const bool q3_multi_column = src0->type == GGML_TYPE_Q3_K && ne11 >= 1 && ne11 <= 8 && ne1 == ne11;
+-    if ((!q3_multi_column && (ne11 != 1 || ne1 != 1)) || ne10 != ne00 || ne0 != ne01 || ne2 != ne12 || ne3 != ne13) {
++    // 2-8 columns: Q3_K has multi-column kernels; every other type runs its single-column kernel once per column
++    // (ggml_cuda_mul_mat_vec_kepler), unless GGML_CUDA_KEPLER_MMV_NCOLS=0.
++    const bool multi_column = ne11 >= 1 && ne11 <= 8 && ne1 == ne11 &&
++        (src0->type == GGML_TYPE_Q3_K || ne11 == 1 || ne11 <= mmvk_ncols_max(src0->type));
++    if (!multi_column || ne10 != ne00 || ne0 != ne01 || ne2 != ne12 || ne3 != ne13) {
+         return false;
+     }
+-    if (q3_multi_column && ne11 > 1 && (src1->nb[1] % 16) != 0) {
++    // each column's float4 loads need a 16-byte column stride, and dst columns a float stride
++    if (ne11 > 1 && ((src1->nb[1] % 16) != 0 || (dst->nb[1] % sizeof(float)) != 0)) {
++        return false;
++    }
++    // the kernels store float results: dst itself must be float-aligned (a byte-offset view would not be)
++    if ((reinterpret_cast<uintptr_t>(dst->data) % sizeof(float)) != 0) {
+         return false;
+     }
+     const int64_t block_size = ggml_blck_size(src0->type);
+@@ -3523,6 +3546,24 @@ bool ggml_cuda_mul_mat_vec_kepler(
+     float       * dst_d  = static_cast<float *>(dst->data);
+     cudaStream_t  stream = ctx.stream();
+ 
++    // 2-8 columns of a type without multi-column kernels: one single-column launch per column, on column views.
++    // Every column has the same shape and alignment, so the first column decides for all of them.
++    if (src1->ne[1] > 1 && src0->type != GGML_TYPE_Q3_K) {
++        for (int64_t col = 0; col < src1->ne[1]; ++col) {
++            ggml_tensor src1_col = *src1;
++            ggml_tensor dst_col  = *dst;
++            src1_col.ne[1] = 1;
++            dst_col.ne[1]  = 1;
++            src1_col.data = static_cast<char *>(src1->data) + col * src1->nb[1];
++            dst_col.data  = static_cast<char *>(dst->data)  + col * dst->nb[1];
++            if (!ggml_cuda_mul_mat_vec_kepler(ctx, src0, &src1_col, &dst_col)) {
++                GGML_ASSERT(col == 0 && "mmvk per-column loop: a later column declined after the first launched");
++                return false;
++            }
++        }
++        return true;
++    }
++
+     if (src0->type == GGML_TYPE_IQ3_XXS) {
+         const char * variant = ggml_cuda_kepler_mmv_iq3_variant();
+         const char * kernel = (variant == nullptr || variant[0] == '\0' || std::strcmp(variant, "auto") == 0 || std::strcmp(variant, "g32") == 0) ? "g32" : "sb";
+-- 
+2.53.0
+
