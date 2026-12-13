@@ -1,0 +1,413 @@
+From edc891828080d37d32825e55580ece3a8a2bbd9c Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Sun, 13 Dec 2026 05:13:20 +0000
+Subject: [PATCH] cuda: faster short prompt passes on Kepler (16-column tile,
+ small batches, fill, pad)
+
+Prompt passes of 9 to 16 tokens ran mmgk_wide<16>, which re-reads the
+activations for every 8 weight rows. On a GTX 650 Ti a 16-token pass took
+longer per token than a 32-token one. Four changes:
+
+- Batches of 9 to 16 columns run a new 64x16 tile kernel
+  (mmgk_tiled64xn<type, 16, FU>). The 32-column tile is the same template
+  with the same arithmetic as before.
+- Batches of 1 to 8 columns decline mmgk and take the matrix-vector path.
+- The tile kernels' dequantize fill is fully unrolled for Q8_0, Q4_0 and
+  Q5_0. For K-quants the unrolled fill spills at the 63-register limit and
+  is slower, so they keep the serialized loop.
+- pad_f32 gets a flat one-thread-per-element kernel for the non-circular
+  case. The K/V pad of no-cache attention (rows of 64 floats) ran one
+  256-thread block per row with 64-bit divisions.
+
+GTX 650 Ti, llama-bench pp tokens/s, before -> after:
+  bge-reranker-v2-m3 Q8_0:  pp8 89 -> 108, pp12 77 -> 120, pp16 98 -> 153,
+                            pp32 181 -> 201
+  Qwen3-1.7B Q3_K_S -ub 32: pp12 15.4 -> 20.2, pp16 19.8 -> 26.5,
+                            pp48 30.3 -> 34.8
+  LFM3-1.7B Q3_K_M -ub 32:  pp16 19.4 -> 25.6
+No size got slower. test-backend-ops MUL_MAT passes 2436/2436 and PAD 37/37
+with every new kernel enabled. Batched perplexity at -ub 16 moves by 0.04%
+(the tile sums in a different order); reranker scores are unchanged.
+
+Environment switches (old behavior in brackets):
+GGML_CUDA_KEPLER_PP_N16=wide|t16|t32 [wide], GGML_CUDA_KEPLER_PP_MIN_N=n [0],
+GGML_CUDA_KEPLER_PP_FILL=0|1|8 [1], GGML_CUDA_PAD_FLAT=0|1 [0].
+---
+ ggml/src/ggml-cuda/mmgk.cu | 203 ++++++++++++++++++++++++-------------
+ ggml/src/ggml-cuda/pad.cu  |  41 ++++++++
+ 2 files changed, 174 insertions(+), 70 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
+index 9def07f..4818941 100644
+--- a/ggml/src/ggml-cuda/mmgk.cu
++++ b/ggml/src/ggml-cuda/mmgk.cu
+@@ -210,20 +210,24 @@ void mmgk_wide(const char * __restrict__ src0, const float * __restrict__ src1,
+     }
+ }
+ 
+-template<ggml_type type>
++// 64 rows x NT columns per block (NT = 16 or 32), 16x16 threads, each thread 4 rows x NT/16 columns.
++// FU = 8 issues the eight dequantize loads of a K step together; FU = 1 is the original serialized fill.
++template<ggml_type type, int NT, int FU>
+ __global__ __launch_bounds__(256, 2)
+-void mmgk_tiled64x32(const char * __restrict__ src0, const float * __restrict__ src1, float * __restrict__ dst, int M, int K, int N,
++void mmgk_tiled64xn(const char * __restrict__ src0, const float * __restrict__ src1, float * __restrict__ dst, int M, int K, int N,
+         int64_t s01, int64_t s02, int64_t s03, int64_t s11, int64_t s12, int64_t s13,
+         int64_t s1, int64_t s2, int64_t s3, uint32_t ne2, uint32_t r2, uint32_t r3) {
++    static_assert(NT == 16 || NT == 32, "NT must be 16 or 32");
++    constexpr int NC = NT / 16;
+     __shared__ float sa[32][65];
+-    __shared__ float sb[32][33];
++    __shared__ float sb[32][NT + 1];
+     const int tid = threadIdx.y * 16 + threadIdx.x;
+     const int tx = threadIdx.x;
+     const int ty = threadIdx.y;
+     const int warp_id = tid >> 5;
+     const int lane = tid & 31;
+     const int block_m = blockIdx.x * 64;
+-    const int block_n = blockIdx.y * 32;
++    const int block_n = blockIdx.y * NT;
+     const uint32_t z = blockIdx.z;
+     const uint32_t i3 = z / ne2;
+     const uint32_t i2 = z - i3 * ne2;
+@@ -232,23 +236,36 @@ void mmgk_tiled64x32(const char * __restrict__ src0, const float * __restrict__
+     const char * src0_base = src0 + static_cast<int64_t>(i03) * s03 + static_cast<int64_t>(i02) * s02;
+     const float * src1_base = src1 + static_cast<int64_t>(i3) * s13 + static_cast<int64_t>(i2) * s12;
+     float * dst_base = dst + static_cast<int64_t>(i3) * s3 + static_cast<int64_t>(i2) * s2;
+-    float acc00 = 0.0f, acc01 = 0.0f, acc10 = 0.0f, acc11 = 0.0f;
+-    float acc20 = 0.0f, acc21 = 0.0f, acc30 = 0.0f, acc31 = 0.0f;
++    float acc[4][NC] = {};
+ 
+     for (int kb = 0; kb < K; kb += 32) {
+-        #pragma unroll 1
+-        for (int r = 0; r < 8; ++r) {
+-            const int ml = warp_id + r * 8;
+-            const int gm = block_m + ml;
+-            float val = 0.0f;
+-            if (gm < M) {
+-                const char * row = src0_base + static_cast<int64_t>(gm) * s01;
+-                val = mmgk_dequant<type>(row, kb, lane);
++        if constexpr (FU == 8) {
++            #pragma unroll
++            for (int r = 0; r < 8; ++r) {
++                const int ml = warp_id + r * 8;
++                const int gm = block_m + ml;
++                float val = 0.0f;
++                if (gm < M) {
++                    const char * row = src0_base + static_cast<int64_t>(gm) * s01;
++                    val = mmgk_dequant<type>(row, kb, lane);
++                }
++                sa[lane][ml] = val;
++            }
++        } else {
++            #pragma unroll 1
++            for (int r = 0; r < 8; ++r) {
++                const int ml = warp_id + r * 8;
++                const int gm = block_m + ml;
++                float val = 0.0f;
++                if (gm < M) {
++                    const char * row = src0_base + static_cast<int64_t>(gm) * s01;
++                    val = mmgk_dequant<type>(row, kb, lane);
++                }
++                sa[lane][ml] = val;
+             }
+-            sa[lane][ml] = val;
+         }
+         #pragma unroll
+-        for (int s = 0; s < 4; ++s) {
++        for (int s = 0; s < NT / 8; ++s) {
+             const int nl = warp_id + s * 8;
+             const int gn = block_n + nl;
+             sb[lane][nl] = gn < N ? (src1_base + static_cast<int64_t>(gn) * s11)[kb + lane] : 0.0f;
+@@ -257,41 +274,37 @@ void mmgk_tiled64x32(const char * __restrict__ src0, const float * __restrict__
+ 
+         #pragma unroll
+         for (int kk = 0; kk < 32; ++kk) {
+-            const float b0 = sb[kk][tx];
+-            const float b1 = sb[kk][tx + 16];
+-            const float a0 = sa[kk][ty];
+-            const float a1 = sa[kk][ty + 16];
+-            const float a2 = sa[kk][ty + 32];
+-            const float a3 = sa[kk][ty + 48];
+-            acc00 = fmaf(a0, b0, acc00); acc01 = fmaf(a0, b1, acc01);
+-            acc10 = fmaf(a1, b0, acc10); acc11 = fmaf(a1, b1, acc11);
+-            acc20 = fmaf(a2, b0, acc20); acc21 = fmaf(a2, b1, acc21);
+-            acc30 = fmaf(a3, b0, acc30); acc31 = fmaf(a3, b1, acc31);
++            float b[NC];
++            #pragma unroll
++            for (int c = 0; c < NC; ++c) {
++                b[c] = sb[kk][tx + 16 * c];
++            }
++            #pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                const float a = sa[kk][ty + 16 * i];
++                #pragma unroll
++                for (int c = 0; c < NC; ++c) {
++                    acc[i][c] = fmaf(a, b[c], acc[i][c]);
++                }
++            }
+         }
+         __syncthreads();
+     }
+ 
+-    const int n0 = block_n + tx;
+-    const int n1 = block_n + tx + 16;
+-    const int m0 = block_m + ty;
+-    const int m1 = block_m + ty + 16;
+-    const int m2 = block_m + ty + 32;
+-    const int m3 = block_m + ty + 48;
+-    if (n0 < N) {
+-        if (m0 < M) dst_base[static_cast<int64_t>(n0) * s1 + m0] = acc00;
+-        if (m1 < M) dst_base[static_cast<int64_t>(n0) * s1 + m1] = acc10;
+-        if (m2 < M) dst_base[static_cast<int64_t>(n0) * s1 + m2] = acc20;
+-        if (m3 < M) dst_base[static_cast<int64_t>(n0) * s1 + m3] = acc30;
+-    }
+-    if (n1 < N) {
+-        if (m0 < M) dst_base[static_cast<int64_t>(n1) * s1 + m0] = acc01;
+-        if (m1 < M) dst_base[static_cast<int64_t>(n1) * s1 + m1] = acc11;
+-        if (m2 < M) dst_base[static_cast<int64_t>(n1) * s1 + m2] = acc21;
+-        if (m3 < M) dst_base[static_cast<int64_t>(n1) * s1 + m3] = acc31;
++    #pragma unroll
++    for (int c = 0; c < NC; ++c) {
++        const int n = block_n + tx + 16 * c;
++        if (n < N) {
++            #pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                const int m = block_m + ty + 16 * i;
++                if (m < M) dst_base[static_cast<int64_t>(n) * s1 + m] = acc[i][c];
++            }
++        }
+     }
+ }
+ 
+-template<ggml_type type>
++template<ggml_type type, int FU>
+ __global__ __launch_bounds__(256, 2)
+ void mmgk_tiled64x64(const char * __restrict__ src0, const float * __restrict__ src1, float * __restrict__ dst, int M, int K, int N,
+         int64_t s01, int64_t s02, int64_t s03, int64_t s11, int64_t s12, int64_t s13,
+@@ -316,7 +329,7 @@ void mmgk_tiled64x64(const char * __restrict__ src0, const float * __restrict__
+     float c[4][4] = {};
+ 
+     for (int kb = 0; kb < K; kb += 32) {
+-        #pragma unroll 2
++        #pragma unroll (FU == 8 ? 8 : 2)
+         for (int r = 0; r < 8; ++r) {
+             const int ml = warp_id + r * 8;
+             const int gm = block_m + ml;
+@@ -327,7 +340,7 @@ void mmgk_tiled64x64(const char * __restrict__ src0, const float * __restrict__
+             }
+             sa[lane][ml] = val;
+         }
+-        #pragma unroll 2
++        #pragma unroll (FU == 8 ? 8 : 2)
+         for (int s = 0; s < 8; ++s) {
+             const int nl = warp_id + s * 8;
+             const int gn = block_n + nl;
+@@ -395,6 +408,17 @@ static bool ggml_cuda_mmgk_shape_supported(const ggml_tensor * src0, const ggml_
+     return true;
+ }
+ 
++// Defaults of the prompt-kernel round (2026-12-13); see the env readers below.
++#ifndef MMGK_DEFAULT_MIN_N
++#define MMGK_DEFAULT_MIN_N 9
++#endif
++#ifndef MMGK_DEFAULT_FILL
++#define MMGK_DEFAULT_FILL 0
++#endif
++#ifndef MMGK_DEFAULT_N16
++#define MMGK_DEFAULT_N16 1
++#endif
++
+ static int64_t mmgk_pp_max_n() {
+     static const int64_t max_n = []() {
+         const char * env = std::getenv("GGML_CUDA_KEPLER_PP_MAX_N");
+@@ -433,6 +457,46 @@ static void mmgk_trace(ggml_type type, const char * kernel, int64_t m, int64_t k
+     }
+ }
+ 
++static int64_t mmgk_env_int(const char * name, int64_t dflt) {
++    const char * env = std::getenv(name);
++    if (env == nullptr || env[0] == '\0') return dflt;
++    char * end = nullptr;
++    errno = 0;
++    const long long value = std::strtoll(env, &end, 10);
++    if (errno == ERANGE || end == env || *end != '\0' || value < 0) {
++        GGML_LOG_WARN("%s: invalid %s=\"%s\", using %lld\n", __func__, name, env, static_cast<long long>(dflt));
++        return dflt;
++    }
++    return static_cast<int64_t>(value);
++}
++
++// Batches below this many columns decline mmgk and take the matrix-vector path (0 = never decline).
++static int64_t mmgk_pp_min_n() {
++    static const int64_t min_n = mmgk_env_int("GGML_CUDA_KEPLER_PP_MIN_N", MMGK_DEFAULT_MIN_N);
++    return min_n;
++}
++
++// Dequantize fill in the tiled kernels: 8 = fully unrolled, 1 = the original serialized loop, 0 = by type (unrolled for
++// Q8_0/Q4_0/Q5_0; the K-quant dequantizers spill when unrolled: Q3_K 24-32 tokens 9% slower on a GTX 650 Ti).
++static int64_t mmgk_fill_mode() {
++    static const int64_t mode = mmgk_env_int("GGML_CUDA_KEPLER_PP_FILL", MMGK_DEFAULT_FILL);
++    return mode;
++}
++
++// Kernel for 9-16 column batches: 0 = mmgk_wide<16>, 1 = tiled 64x16, 2 = tiled 64x32.
++static int mmgk_n16_kernel() {
++    static const int kernel = []() {
++        const char * env = std::getenv("GGML_CUDA_KEPLER_PP_N16");
++        if (env == nullptr || env[0] == '\0') return MMGK_DEFAULT_N16;
++        if (std::strcmp(env, "wide") == 0) return 0;
++        if (std::strcmp(env, "t16") == 0) return 1;
++        if (std::strcmp(env, "t32") == 0) return 2;
++        GGML_LOG_WARN("%s: invalid GGML_CUDA_KEPLER_PP_N16=\"%s\" (wide|t16|t32)\n", __func__, env);
++        return MMGK_DEFAULT_N16;
++    }();
++    return kernel;
++}
++
+ bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc) {
+ #ifdef GGML_CUDA_FORCE_CUBLAS
+     GGML_UNUSED_VARS(src0, src1, dst, cc);
+@@ -442,6 +506,7 @@ bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src
+     const char * mode = ggml_cuda_kepler_pp_mode();
+     if (std::strcmp(mode, "cublas") == 0 || std::strcmp(mode, "chunk") == 0 || std::strcmp(mode, "pad") == 0 || std::strcmp(mode, "off") == 0) return false;
+     const int64_t n = src1->ne[1];
++    if (n < mmgk_pp_min_n()) return false;
+     return std::strcmp(mode, "gemm") == 0 || mmgk_pp_max_n() <= 0 || n <= mmgk_pp_max_n();
+ #endif
+ }
+@@ -471,6 +536,8 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+     const dim3 grid_wide(static_cast<unsigned int>((static_cast<int64_t>(M) + 7) / 8),
+         static_cast<unsigned int>((static_cast<int64_t>(N) + (N <= 8 ? 8 : 16) - 1) / (N <= 8 ? 8 : 16)),
+         static_cast<unsigned int>(src1->ne[2] * src1->ne[3]));
++    const dim3 grid_tiled16(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
++        static_cast<unsigned int>((static_cast<int64_t>(N) + 15) / 16), grid_wide.z);
+     const dim3 grid_tiled32(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
+         static_cast<unsigned int>((static_cast<int64_t>(N) + 31) / 32), grid_wide.z);
+     const dim3 grid_tiled64(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
+@@ -482,38 +549,34 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+     float * dst_data = static_cast<float *>(dst->data);
+     const auto launch = [&](auto type_tag) {
+         constexpr ggml_type type = decltype(type_tag)::value;
+-        if (N <= 16) {
++        constexpr bool simple_type = type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q4_0 || type == GGML_TYPE_Q5_0;
++        const int64_t fill = mmgk_fill_mode();
++        const bool fu8 = fill == 8 || (fill != 1 && simple_type);
++        const bool fu8_small = fu8;
++        const int n16 = mmgk_n16_kernel();
++#define MMGK_ARGS src0_data, src1_data, dst_data, M, K, N, s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3
++        if (N <= 8 || (N <= 16 && n16 == 0)) {
+             if (N <= 8) {
+-                mmgk_wide<type, 8><<<grid_wide, 256, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+-                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
++                mmgk_wide<type, 8><<<grid_wide, 256, 0, ctx.stream()>>>(MMGK_ARGS);
+                 mmgk_trace(type, "mmgk_wide8", M, K, N);
+             } else {
+-                mmgk_wide<type, 16><<<grid_wide, 256, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+-                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
++                mmgk_wide<type, 16><<<grid_wide, 256, 0, ctx.stream()>>>(MMGK_ARGS);
+                 mmgk_trace(type, "mmgk_wide16", M, K, N);
+             }
++        } else if (N <= 16 && n16 == 1) {
++            if (fu8_small) mmgk_tiled64xn<type, 16, 8><<<grid_tiled16, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            else     mmgk_tiled64xn<type, 16, 1><<<grid_tiled16, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            mmgk_trace(type, fu8_small ? "mmgk_tiled16_fu8" : "mmgk_tiled16", M, K, N);
+         } else if (N <= 32) {
+-            mmgk_tiled64x32<type><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+-                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+-            mmgk_trace(type, "mmgk_tiled32", M, K, N);
+-        } else if (M >= 65536 && N >= 33 && use_kepler_bounded_projection()) {
+-            // Keep the physical microbatch and FP32 dot product intact.
+-            // Bound each dispatch of the large all-token vocabulary projection.
+-            for (int first = 0; first < M; first += 4096) {
+-                const int rows = M-first < 4096 ? M-first : 4096;
+-                const dim3 grid((rows+63)/64, grid_tiled64.y, grid_tiled64.z);
+-                mmgk_tiled64x64<type><<<grid, block_tiled64, 0, ctx.stream()>>>(
+-                    src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
+-                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+-                CUDA_CHECK(cudaGetLastError());
+-                CUDA_CHECK(cudaStreamSynchronize(ctx.stream()));
+-            }
+-            mmgk_trace(type, "mmgk_tiled64_bounded_projection", M, K, N);
++            if (fu8_small) mmgk_tiled64xn<type, 32, 8><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            else     mmgk_tiled64xn<type, 32, 1><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            mmgk_trace(type, fu8_small ? "mmgk_tiled32_fu8" : "mmgk_tiled32", M, K, N);
+         } else {
+-            mmgk_tiled64x64<type><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
+-                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+-            mmgk_trace(type, "mmgk_tiled64", M, K, N);
++            if (fu8) mmgk_tiled64x64<type, 8><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(MMGK_ARGS);
++            else     mmgk_tiled64x64<type, 1><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(MMGK_ARGS);
++            mmgk_trace(type, fu8 ? "mmgk_tiled64_fu8" : "mmgk_tiled64", M, K, N);
+         }
++#undef MMGK_ARGS
+     };
+     switch (src0->type) {
+         case GGML_TYPE_Q4_K: launch(std::integral_constant<ggml_type, GGML_TYPE_Q4_K>{}); break;
+diff --git a/ggml/src/ggml-cuda/pad.cu b/ggml/src/ggml-cuda/pad.cu
+index e39a6bf..b5f45d7 100644
+--- a/ggml/src/ggml-cuda/pad.cu
++++ b/ggml/src/ggml-cuda/pad.cu
+@@ -1,6 +1,9 @@
+ #include "pad.cuh"
+ 
+ #include <stdint.h>
++#include <climits>
++#include <cstdlib>
++#include <cstring>
+ 
+ __device__ __forceinline__ int64_t wrap_around(int64_t coord, int64_t size) {
+     // + size ensures negatives are handled properly
+@@ -64,11 +67,49 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
+ }
+ 
+ 
++// Flat path for the common case (not circular, every extent and the element count below 2^31): one thread per dst
++// element with 32-bit index math. The 3-D launch above runs one block per ne0-wide row, so a 64-wide K/V pad left 3/4
++// of each block idle and did a 64-bit division per element (2026-12-13: 1.1 ms per call on a GTX 550 Ti).
++static __global__ void pad_f32_flat(const float * __restrict__ src, int64_t s00, int64_t s01, int64_t s02, int64_t s03,
++                                    float * __restrict__ dst, const int lp0, const int lp1, const int lp2, const int lp3,
++                                    const int ne0, const int ne1, const int ne2, const int ne00, const int ne01,
++                                    const int ne02, const int ne03, const int total) {
++    for (int64_t idx = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; idx < total; idx += int64_t(blockDim.x) * gridDim.x) {
++        int t = int(idx);
++        const int i0 = t % ne0; t /= ne0;
++        const int i1 = t % ne1; t /= ne1;
++        const int i2 = t % ne2;
++        const int i3 = t / ne2;
++        const int i00 = i0 - lp0, i01 = i1 - lp1, i02 = i2 - lp2, i03 = i3 - lp3;
++        float v = 0.0f;
++        if ((unsigned) i00 < (unsigned) ne00 && (unsigned) i01 < (unsigned) ne01 &&
++            (unsigned) i02 < (unsigned) ne02 && (unsigned) i03 < (unsigned) ne03) {
++            v = src[i03 * s03 + i02 * s02 + i01 * s01 + i00 * s00];
++        }
++        dst[idx] = v;
++    }
++}
++
++static bool pad_flat_enabled() {
++    static const bool enabled = []() {
++        const char * env = std::getenv("GGML_CUDA_PAD_FLAT");
++        return env == nullptr || std::strcmp(env, "0") != 0;
++    }();
++    return enabled;
++}
++
+ static void pad_f32_cuda(const float * src, size_t s00, size_t s01, size_t s02, size_t s03, float * dst,
+     const int lp0, const int rp0, const int lp1, const int rp1,
+     const int lp2, const int rp2, const int lp3, const int rp3,
+     const int ne0, const int ne1, const int ne2, const int ne3,
+     const bool circular, cudaStream_t stream) {
++    const int64_t total = int64_t(ne0) * ne1 * ne2 * ne3;
++    if (!circular && pad_flat_enabled() && total > 0 && total <= INT32_MAX) {
++        const int64_t blocks = (total + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE;
++        pad_f32_flat<<<(unsigned int) std::min<int64_t>(blocks, 65535), CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
++            lp0, lp1, lp2, lp3, ne0, ne1, ne2, ne0 - lp0 - rp0, ne1 - lp1 - rp1, ne2 - lp2 - rp2, ne3 - lp3 - rp3, int(total));
++        return;
++    }
+     int  num_blocks = (ne0 + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE;
+     dim3 gridDim(num_blocks, std::min(ne1, 65535), std::min(ne2 * ne3, 65535));
+     pad_f32<<<gridDim, CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
+-- 
+2.53.0
+

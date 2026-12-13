@@ -38,7 +38,11 @@
     {
       "file": "0009-cuda-kepler-lean-module.patch",
       "sha256": "c9219515c94e8e7f74c0e1da6436d50c40ca19385b6f552066386e661ae7da45"
+    },
+    {
+      "file": "0010-cuda-faster-short-prompt-passes-on-Kepler-16-column-.patch",
+      "sha256": "26964d3438d9f8bbb831532053339e4274314815404bc63a7cb9d3ac6a4f8561"
     }
   ],
-  "tree": "30b9d54f77df552a219975c527974e146b4bef43"
+  "tree": "ea00c18b8f482c7ce8886d0fa526d42227f78fa7"
 }

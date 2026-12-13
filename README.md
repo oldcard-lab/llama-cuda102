@@ -29,7 +29,11 @@ that supports sm_30 (CUDA 10.2), using clang as the CUDA compiler, on top of the
   Q4_K, Q3_K, Q5_K, Q6_K, Q8_0, Q4_0, and Q5_0 at `N = 2..32` (+12% to +56% over cuBLAS at `-ub 16`/`-ub 32`, avoiding
   the 31 MiB cuBLAS context and keeping CUDA 10.2 graphs active), paired with row-chunked dequantization and padded
   cuBLAS 10.2 fallback for larger micro-batches (plus opt-in `GGML_CUDA_KEPLER_PP=gemm` for zero-cuBLAS prompt GEMM at
-  any `N >= 2`).
+  any `N >= 2`). Patch 0010 (2026-12-13) speeds up short passes: a 64x16 tile for 9-16-token batches, the
+  matrix-vector path for 1-8 tokens, an unrolled dequantize fill for Q8_0/Q4_0/Q5_0 and a flat K/V pad kernel. On the
+  GTX 650 Ti a 16-token pass of Qwen3-1.7B Q3_K_S runs at 26.5 tokens/s instead of 19.8, and the bge-reranker-v2-m3
+  Q8_0 reranker at 153 instead of 98 (`GGML_CUDA_KEPLER_PP_N16=wide`, `GGML_CUDA_KEPLER_PP_MIN_N=0`,
+  `GGML_CUDA_KEPLER_PP_FILL=1` and `GGML_CUDA_PAD_FLAT=0` restore the previous behavior).
 - **A Kepler im2col** for convolution models (YOLO-class detectors), 18% faster per frame.
 - A **FunctionGemma** tool-call parser for `llama-server --jinja`.
 

@@ -4,7 +4,7 @@ Public-facing repository for the Kepler (sm_30) llama.cpp patch series. It is pr
 nothing here may contain private details (host names, user paths, tracker URLs, credentials).
 
 - `patches/`: `git format-patch` series on llama.cpp v1.0.0 (b1b770d9). Regenerate from the development branch that
-  carries all nine patches (the maintainers' notes name it), never hand-edit a patch.
+  carries all ten patches (the maintainers' notes name it), never hand-edit a patch.
   `patches/MANIFEST.json` must match (see below).
 - `scripts/`: install-cuda-10.2.sh, build.sh, build-whisper.sh/.ps1 (whisper.cpp v1.9.5 against the same ggml), build-sd.sh/.ps1 (stable-diffusion.cpp against a second copy of the same ggml built with GGML_MAX_NAME=160), png_psnr.py (image comparison for test.sh), test.sh: standalone, generic paths only.
 - `tools/mmvk-check.cpp`: strict kernel checker used by scripts/test.sh.

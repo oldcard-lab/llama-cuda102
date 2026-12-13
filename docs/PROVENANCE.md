@@ -13,6 +13,7 @@
 | 0007 | Kepler (`sm_30`) dequant-on-the-fly prompt GEMM (`mmgk`) for Q4_K, Q3_K, Q5_K, Q6_K, Q8_0, Q4_0, Q5_0, zero-cuBLAS dispatch, and CUDA 10.2 graph compatibility | this project |
 | 0008 | Opt-in Windows fit for 1 GB Kepler cards: tiled `sm_30` strided attention product without cuBLAS (`GGML_CUDA_KEPLER_STRIDED_PRODUCT`), bounded vocabulary projection (`GGML_CUDA_KEPLER_BOUNDED_PROJECTION`), single-allocation arena (`KEPLER_ARENA_MIB`), and single-output-row `llama-completion` / `llama-bench` | this project |
 | 0009 | Optional lean CUDA module (`GGML_CUDA_KEPLER_LEAN`, off by default; the Windows build turns it on): leaves out the FlashAttention, mmf and mmq kernels, which `sm_30` never runs with FlashAttention off, and links stubs that report them unsupported | this project |
+| 0010 | Faster short prompt passes on Kepler: a 64x16 `mmgk` tile for 9-16-column batches, the matrix-vector path for 1-8 columns, an unrolled dequantize fill for Q8_0/Q4_0/Q5_0, and a flat `pad_f32` kernel | this project |
 
 ## How the port was forward-ported
 
@@ -67,7 +68,7 @@ The Linux timing matrix used release v1r4, build 0937543. Its CUDA backend SHA-2
 ## Source pin, 2026-12-04
 
 `patches/MANIFEST.json` records the upstream commit, each patch's SHA-256 and the Git tree that `git am --keep-cr` of
-patches 0001-0009 produces; `scripts/check_series.py` checks it. Release builds now refuse any other source tree, so
+patches 0001-0010 produces (0001-0009 until 2026-12-13); `scripts/check_series.py` checks it. Release builds now refuse any other source tree, so
 a gated release is the published code. The first such release, v1r6, passed the full Linux release gate on the GTX
 680 ([results](RESULTS.md#geforce-gtx-680-on-linux-2026-12-02)). The earlier v1r5 Linux build differed from patches
 0001-0009 in three build files of the optional lean CUDA module, which is off on Linux.
