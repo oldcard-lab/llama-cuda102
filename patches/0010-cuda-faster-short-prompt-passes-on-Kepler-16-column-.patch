@@ -1,26 +1,34 @@
-From edc891828080d37d32825e55580ece3a8a2bbd9c Mon Sep 17 00:00:00 2001
+From 37f4740677290e0e55edab2a0b849be193faed53 Mon Sep 17 00:00:00 2001
 From: oldcard-lab <oldcard-lab@localhost>
-Date: Sun, 13 Dec 2026 05:13:20 +0000
+Date: Sun, 13 Dec 2026 06:02:52 +0000
 Subject: [PATCH] cuda: faster short prompt passes on Kepler (16-column tile,
- small batches, fill, pad)
+ fill, pad)
 
 Prompt passes of 9 to 16 tokens ran mmgk_wide<16>, which re-reads the
 activations for every 8 weight rows. On a GTX 650 Ti a 16-token pass took
-longer per token than a 32-token one. Four changes:
+longer per token than a 32-token one. Three changes and a switch:
 
 - Batches of 9 to 16 columns run a new 64x16 tile kernel
   (mmgk_tiled64xn<type, 16, FU>). The 32-column tile is the same template
   with the same arithmetic as before.
-- Batches of 1 to 8 columns decline mmgk and take the matrix-vector path.
+- GGML_CUDA_KEPLER_PP_MIN_N=n (opt-in, default 0) makes otherwise eligible
+  batches of 2 to n-1 columns decline mmgk and fall through to the normal
+  dispatcher (the matrix-vector path for most types). That path is faster
+  for Q8_0 at 8 columns but quantizes activations to int8, which also
+  changes parallel-slot decoding, so it is off by default.
 - The tile kernels' dequantize fill is fully unrolled for Q8_0, Q4_0 and
   Q5_0. For K-quants the unrolled fill spills at the 63-register limit and
-  is slower, so they keep the serialized loop.
+  is slower, so they keep the previous loop (serialized in the 16/32-column
+  tiles, two-way unrolled in the 64-column tile). The 0008
+  bounded-projection branch keeps its chunked launches.
 - pad_f32 gets a flat one-thread-per-element kernel for the non-circular
   case. The K/V pad of no-cache attention (rows of 64 floats) ran one
-  256-thread block per row with 64-bit divisions.
+  256-thread block per row, leaving three quarters of each block idle.
+  ggml_cuda_op_pad now asserts a contiguous destination, which both
+  kernels assume.
 
 GTX 650 Ti, llama-bench pp tokens/s, before -> after:
-  bge-reranker-v2-m3 Q8_0:  pp8 89 -> 108, pp12 77 -> 120, pp16 98 -> 153,
+  bge-reranker-v2-m3 Q8_0:  pp8 89 -> 92, pp12 77 -> 120, pp16 98 -> 153,
                             pp32 181 -> 201
   Qwen3-1.7B Q3_K_S -ub 32: pp12 15.4 -> 20.2, pp16 19.8 -> 26.5,
                             pp48 30.3 -> 34.8
@@ -30,15 +38,15 @@ with every new kernel enabled. Batched perplexity at -ub 16 moves by 0.04%
 (the tile sums in a different order); reranker scores are unchanged.
 
 Environment switches (old behavior in brackets):
-GGML_CUDA_KEPLER_PP_N16=wide|t16|t32 [wide], GGML_CUDA_KEPLER_PP_MIN_N=n [0],
+GGML_CUDA_KEPLER_PP_N16=wide|t16|t32 [wide], GGML_CUDA_KEPLER_PP_MIN_N=n [0, default],
 GGML_CUDA_KEPLER_PP_FILL=0|1|8 [1], GGML_CUDA_PAD_FLAT=0|1 [0].
 ---
- ggml/src/ggml-cuda/mmgk.cu | 203 ++++++++++++++++++++++++-------------
+ ggml/src/ggml-cuda/mmgk.cu | 197 ++++++++++++++++++++++++++-----------
  ggml/src/ggml-cuda/pad.cu  |  41 ++++++++
- 2 files changed, 174 insertions(+), 70 deletions(-)
+ 2 files changed, 180 insertions(+), 58 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
-index 9def07f..4818941 100644
+index 9def07f..5842d8e 100644
 --- a/ggml/src/ggml-cuda/mmgk.cu
 +++ b/ggml/src/ggml-cuda/mmgk.cu
 @@ -210,20 +210,24 @@ void mmgk_wide(const char * __restrict__ src0, const float * __restrict__ src1,
@@ -209,7 +217,7 @@ index 9def07f..4818941 100644
  
 +// Defaults of the prompt-kernel round (2026-12-13); see the env readers below.
 +#ifndef MMGK_DEFAULT_MIN_N
-+#define MMGK_DEFAULT_MIN_N 9
++#define MMGK_DEFAULT_MIN_N 0
 +#endif
 +#ifndef MMGK_DEFAULT_FILL
 +#define MMGK_DEFAULT_FILL 0
@@ -221,7 +229,7 @@ index 9def07f..4818941 100644
  static int64_t mmgk_pp_max_n() {
      static const int64_t max_n = []() {
          const char * env = std::getenv("GGML_CUDA_KEPLER_PP_MAX_N");
-@@ -433,6 +457,46 @@ static void mmgk_trace(ggml_type type, const char * kernel, int64_t m, int64_t k
+@@ -433,6 +457,48 @@ static void mmgk_trace(ggml_type type, const char * kernel, int64_t m, int64_t k
      }
  }
  
@@ -238,7 +246,9 @@ index 9def07f..4818941 100644
 +    return static_cast<int64_t>(value);
 +}
 +
-+// Batches below this many columns decline mmgk and take the matrix-vector path (0 = never decline).
++// Batches below this many columns decline mmgk and take the matrix-vector path (0 = never decline, the default). The
++// matrix-vector path is faster for Q8_0 at 8 columns but quantizes activations to int8, which also changes parallel-slot
++// decode (2-8 columns), so it stays opt-in.
 +static int64_t mmgk_pp_min_n() {
 +    static const int64_t min_n = mmgk_env_int("GGML_CUDA_KEPLER_PP_MIN_N", MMGK_DEFAULT_MIN_N);
 +    return min_n;
@@ -268,7 +278,7 @@ index 9def07f..4818941 100644
  bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc) {
  #ifdef GGML_CUDA_FORCE_CUBLAS
      GGML_UNUSED_VARS(src0, src1, dst, cc);
-@@ -442,6 +506,7 @@ bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src
+@@ -442,6 +508,7 @@ bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src
      const char * mode = ggml_cuda_kepler_pp_mode();
      if (std::strcmp(mode, "cublas") == 0 || std::strcmp(mode, "chunk") == 0 || std::strcmp(mode, "pad") == 0 || std::strcmp(mode, "off") == 0) return false;
      const int64_t n = src1->ne[1];
@@ -276,7 +286,7 @@ index 9def07f..4818941 100644
      return std::strcmp(mode, "gemm") == 0 || mmgk_pp_max_n() <= 0 || n <= mmgk_pp_max_n();
  #endif
  }
-@@ -471,6 +536,8 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -471,6 +538,8 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
      const dim3 grid_wide(static_cast<unsigned int>((static_cast<int64_t>(M) + 7) / 8),
          static_cast<unsigned int>((static_cast<int64_t>(N) + (N <= 8 ? 8 : 16) - 1) / (N <= 8 ? 8 : 16)),
          static_cast<unsigned int>(src1->ne[2] * src1->ne[3]));
@@ -285,7 +295,7 @@ index 9def07f..4818941 100644
      const dim3 grid_tiled32(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
          static_cast<unsigned int>((static_cast<int64_t>(N) + 31) / 32), grid_wide.z);
      const dim3 grid_tiled64(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
-@@ -482,38 +549,34 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -482,27 +551,38 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
      float * dst_data = static_cast<float *>(dst->data);
      const auto launch = [&](auto type_tag) {
          constexpr ggml_type type = decltype(type_tag)::value;
@@ -316,22 +326,26 @@ index 9def07f..4818941 100644
 -            mmgk_tiled64x32<type><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
 -                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
 -            mmgk_trace(type, "mmgk_tiled32", M, K, N);
--        } else if (M >= 65536 && N >= 33 && use_kepler_bounded_projection()) {
--            // Keep the physical microbatch and FP32 dot product intact.
--            // Bound each dispatch of the large all-token vocabulary projection.
--            for (int first = 0; first < M; first += 4096) {
--                const int rows = M-first < 4096 ? M-first : 4096;
--                const dim3 grid((rows+63)/64, grid_tiled64.y, grid_tiled64.z);
--                mmgk_tiled64x64<type><<<grid, block_tiled64, 0, ctx.stream()>>>(
--                    src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
--                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
--                CUDA_CHECK(cudaGetLastError());
--                CUDA_CHECK(cudaStreamSynchronize(ctx.stream()));
--            }
--            mmgk_trace(type, "mmgk_tiled64_bounded_projection", M, K, N);
 +            if (fu8_small) mmgk_tiled64xn<type, 32, 8><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
 +            else     mmgk_tiled64xn<type, 32, 1><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
 +            mmgk_trace(type, fu8_small ? "mmgk_tiled32_fu8" : "mmgk_tiled32", M, K, N);
+         } else if (M >= 65536 && N >= 33 && use_kepler_bounded_projection()) {
+             // Keep the physical microbatch and FP32 dot product intact.
+             // Bound each dispatch of the large all-token vocabulary projection.
+             for (int first = 0; first < M; first += 4096) {
+                 const int rows = M-first < 4096 ? M-first : 4096;
+                 const dim3 grid((rows+63)/64, grid_tiled64.y, grid_tiled64.z);
+-                mmgk_tiled64x64<type><<<grid, block_tiled64, 0, ctx.stream()>>>(
++                if (fu8) mmgk_tiled64x64<type, 8><<<grid, block_tiled64, 0, ctx.stream()>>>(
++                    src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
++                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
++                else     mmgk_tiled64x64<type, 1><<<grid, block_tiled64, 0, ctx.stream()>>>(
+                     src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
+                     s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
+                 CUDA_CHECK(cudaGetLastError());
+@@ -510,10 +590,11 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+             }
+             mmgk_trace(type, "mmgk_tiled64_bounded_projection", M, K, N);
          } else {
 -            mmgk_tiled64x64<type><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
 -                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
@@ -345,7 +359,7 @@ index 9def07f..4818941 100644
      switch (src0->type) {
          case GGML_TYPE_Q4_K: launch(std::integral_constant<ggml_type, GGML_TYPE_Q4_K>{}); break;
 diff --git a/ggml/src/ggml-cuda/pad.cu b/ggml/src/ggml-cuda/pad.cu
-index e39a6bf..b5f45d7 100644
+index e39a6bf..7a0c3f8 100644
 --- a/ggml/src/ggml-cuda/pad.cu
 +++ b/ggml/src/ggml-cuda/pad.cu
 @@ -1,6 +1,9 @@
@@ -358,27 +372,25 @@ index e39a6bf..b5f45d7 100644
  
  __device__ __forceinline__ int64_t wrap_around(int64_t coord, int64_t size) {
      // + size ensures negatives are handled properly
-@@ -64,11 +67,49 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
+@@ -64,11 +67,48 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
  }
  
  
-+// Flat path for the common case (not circular, every extent and the element count below 2^31): one thread per dst
-+// element with 32-bit index math. The 3-D launch above runs one block per ne0-wide row, so a 64-wide K/V pad left 3/4
-+// of each block idle and did a 64-bit division per element (2026-12-13: 1.1 ms per call on a GTX 550 Ti).
++// Flat path for the common case (not circular, element count below 2^31): one thread per dst element. The 3-D launch
++// above runs one block per ne0-wide row, so a 64-wide K/V pad left 3/4 of each block idle.
 +static __global__ void pad_f32_flat(const float * __restrict__ src, int64_t s00, int64_t s01, int64_t s02, int64_t s03,
 +                                    float * __restrict__ dst, const int lp0, const int lp1, const int lp2, const int lp3,
-+                                    const int ne0, const int ne1, const int ne2, const int ne00, const int ne01,
-+                                    const int ne02, const int ne03, const int total) {
++                                    const int ne0, const int ne1, const int ne2, const int64_t ne00, const int64_t ne01,
++                                    const int64_t ne02, const int64_t ne03, const int total) {
 +    for (int64_t idx = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; idx < total; idx += int64_t(blockDim.x) * gridDim.x) {
 +        int t = int(idx);
 +        const int i0 = t % ne0; t /= ne0;
 +        const int i1 = t % ne1; t /= ne1;
 +        const int i2 = t % ne2;
 +        const int i3 = t / ne2;
-+        const int i00 = i0 - lp0, i01 = i1 - lp1, i02 = i2 - lp2, i03 = i3 - lp3;
++        const int64_t i00 = int64_t(i0) - lp0, i01 = int64_t(i1) - lp1, i02 = int64_t(i2) - lp2, i03 = int64_t(i3) - lp3;
 +        float v = 0.0f;
-+        if ((unsigned) i00 < (unsigned) ne00 && (unsigned) i01 < (unsigned) ne01 &&
-+            (unsigned) i02 < (unsigned) ne02 && (unsigned) i03 < (unsigned) ne03) {
++        if (i00 >= 0 && i00 < ne00 && i01 >= 0 && i01 < ne01 && i02 >= 0 && i02 < ne02 && i03 >= 0 && i03 < ne03) {
 +            v = src[i03 * s03 + i02 * s02 + i01 * s01 + i00 * s00];
 +        }
 +        dst[idx] = v;
@@ -402,12 +414,21 @@ index e39a6bf..b5f45d7 100644
 +    if (!circular && pad_flat_enabled() && total > 0 && total <= INT32_MAX) {
 +        const int64_t blocks = (total + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE;
 +        pad_f32_flat<<<(unsigned int) std::min<int64_t>(blocks, 65535), CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
-+            lp0, lp1, lp2, lp3, ne0, ne1, ne2, ne0 - lp0 - rp0, ne1 - lp1 - rp1, ne2 - lp2 - rp2, ne3 - lp3 - rp3, int(total));
++            lp0, lp1, lp2, lp3, ne0, ne1, ne2, int64_t(ne0) - lp0 - rp0, int64_t(ne1) - lp1 - rp1, int64_t(ne2) - lp2 - rp2,
++            int64_t(ne3) - lp3 - rp3, int(total));
 +        return;
 +    }
      int  num_blocks = (ne0 + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE;
      dim3 gridDim(num_blocks, std::min(ne1, 65535), std::min(ne2 * ne3, 65535));
      pad_f32<<<gridDim, CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
+@@ -86,6 +126,7 @@ void ggml_cuda_op_pad(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     GGML_ASSERT(src0->type == GGML_TYPE_F32);
+     GGML_ASSERT(dst->type == GGML_TYPE_F32);
++    GGML_ASSERT(ggml_is_contiguous(dst)); // both pad kernels index dst as contiguous
+ 
+     const int32_t lp0      = ((const int32_t *) (dst->op_params))[0];
+     const int32_t rp0      = ((const int32_t *) (dst->op_params))[1];
 -- 
 2.53.0
 
