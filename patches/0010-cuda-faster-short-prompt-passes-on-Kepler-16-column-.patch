@@ -1,6 +1,6 @@
-From 37f4740677290e0e55edab2a0b849be193faed53 Mon Sep 17 00:00:00 2001
+From eb28e3c755fbfb7b88c00a2c0ecf33cf9a2e876d Mon Sep 17 00:00:00 2001
 From: oldcard-lab <oldcard-lab@localhost>
-Date: Sun, 13 Dec 2026 06:02:52 +0000
+Date: Sun, 13 Dec 2026 06:48:47 +0000
 Subject: [PATCH] cuda: faster short prompt passes on Kepler (16-column tile,
  fill, pad)
 
@@ -16,10 +16,12 @@ longer per token than a 32-token one. Three changes and a switch:
   dispatcher (the matrix-vector path for most types). That path is faster
   for Q8_0 at 8 columns but quantizes activations to int8, which also
   changes parallel-slot decoding, so it is off by default.
-- The tile kernels' dequantize fill is fully unrolled for Q8_0, Q4_0 and
-  Q5_0. For K-quants the unrolled fill spills at the 63-register limit and
-  is slower, so they keep the previous loop (serialized in the 16/32-column
-  tiles, two-way unrolled in the 64-column tile). The 0008
+- The 16- and 32-column tiles' dequantize fill is fully unrolled for Q8_0,
+  Q4_0 and Q5_0. For K-quants the unrolled fill spills at the 63-register
+  limit and is slower, so they keep the serialized loop. The 64-column tile
+  (used above 32 columns only with GGML_CUDA_KEPLER_PP=gemm or a higher
+  GGML_CUDA_KEPLER_PP_MAX_N) keeps its two-way unrolled loop for every type:
+  unrolled further it spills on sm_30. The 0008
   bounded-projection branch keeps its chunked launches.
 - pad_f32 gets a flat one-thread-per-element kernel for the non-circular
   case. The K/V pad of no-cache attention (rows of 64 floats) ran one
@@ -41,12 +43,12 @@ Environment switches (old behavior in brackets):
 GGML_CUDA_KEPLER_PP_N16=wide|t16|t32 [wide], GGML_CUDA_KEPLER_PP_MIN_N=n [0, default],
 GGML_CUDA_KEPLER_PP_FILL=0|1|8 [1], GGML_CUDA_PAD_FLAT=0|1 [0].
 ---
- ggml/src/ggml-cuda/mmgk.cu | 197 ++++++++++++++++++++++++++-----------
+ ggml/src/ggml-cuda/mmgk.cu | 191 ++++++++++++++++++++++++++-----------
  ggml/src/ggml-cuda/pad.cu  |  41 ++++++++
- 2 files changed, 180 insertions(+), 58 deletions(-)
+ 2 files changed, 175 insertions(+), 57 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
-index 9def07f..5842d8e 100644
+index 9def07f..7923ecc 100644
 --- a/ggml/src/ggml-cuda/mmgk.cu
 +++ b/ggml/src/ggml-cuda/mmgk.cu
 @@ -210,20 +210,24 @@ void mmgk_wide(const char * __restrict__ src0, const float * __restrict__ src1,
@@ -295,7 +297,7 @@ index 9def07f..5842d8e 100644
      const dim3 grid_tiled32(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
          static_cast<unsigned int>((static_cast<int64_t>(N) + 31) / 32), grid_wide.z);
      const dim3 grid_tiled64(static_cast<unsigned int>((static_cast<int64_t>(M) + 63) / 64),
-@@ -482,27 +551,38 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -482,27 +551,35 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
      float * dst_data = static_cast<float *>(dst->data);
      const auto launch = [&](auto type_tag) {
          constexpr ggml_type type = decltype(type_tag)::value;
@@ -336,23 +338,18 @@ index 9def07f..5842d8e 100644
                  const int rows = M-first < 4096 ? M-first : 4096;
                  const dim3 grid((rows+63)/64, grid_tiled64.y, grid_tiled64.z);
 -                mmgk_tiled64x64<type><<<grid, block_tiled64, 0, ctx.stream()>>>(
-+                if (fu8) mmgk_tiled64x64<type, 8><<<grid, block_tiled64, 0, ctx.stream()>>>(
-+                    src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
-+                    s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
-+                else     mmgk_tiled64x64<type, 1><<<grid, block_tiled64, 0, ctx.stream()>>>(
++                mmgk_tiled64x64<type, 1><<<grid, block_tiled64, 0, ctx.stream()>>>(
                      src0_data + static_cast<int64_t>(first)*s01, src1_data, dst_data+first, rows, K, N,
                      s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
                  CUDA_CHECK(cudaGetLastError());
-@@ -510,10 +590,11 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -510,10 +587,10 @@ bool ggml_cuda_mul_mat_kepler(ggml_backend_cuda_context & ctx, const ggml_tensor
              }
              mmgk_trace(type, "mmgk_tiled64_bounded_projection", M, K, N);
          } else {
 -            mmgk_tiled64x64<type><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
 -                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
--            mmgk_trace(type, "mmgk_tiled64", M, K, N);
-+            if (fu8) mmgk_tiled64x64<type, 8><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(MMGK_ARGS);
-+            else     mmgk_tiled64x64<type, 1><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(MMGK_ARGS);
-+            mmgk_trace(type, fu8 ? "mmgk_tiled64_fu8" : "mmgk_tiled64", M, K, N);
++            mmgk_tiled64x64<type, 1><<<grid_tiled64, block_tiled64, 0, ctx.stream()>>>(MMGK_ARGS);
+             mmgk_trace(type, "mmgk_tiled64", M, K, N);
          }
 +#undef MMGK_ARGS
      };
