@@ -41,8 +41,8 @@
     },
     {
       "file": "0010-cuda-faster-short-prompt-passes-on-Kepler-16-column-.patch",
-      "sha256": "9251419d9b2e7cbc46fb7db3f153861c229cbf88bd707969d75a72fcd9b409fd"
+      "sha256": "fb55b8da0c527c406b0997698ec9bdf7c342f8fa570797a7fe38cc78f0fd3990"
     }
   ],
-  "tree": "e68ae7db76487b09718a4c6e61f9ff30fc33bee5"
+  "tree": "cf71f224476b9d77fe540706fbfe4ea63377458d"
 }

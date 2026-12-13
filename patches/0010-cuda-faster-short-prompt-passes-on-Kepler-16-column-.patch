@@ -1,6 +1,6 @@
-From eb28e3c755fbfb7b88c00a2c0ecf33cf9a2e876d Mon Sep 17 00:00:00 2001
+From fb63a903dec93c6f3396ae5f73d02ab5d5c34e76 Mon Sep 17 00:00:00 2001
 From: oldcard-lab <oldcard-lab@localhost>
-Date: Sun, 13 Dec 2026 06:48:47 +0000
+Date: Sun, 13 Dec 2026 07:45:47 +0000
 Subject: [PATCH] cuda: faster short prompt passes on Kepler (16-column tile,
  fill, pad)
 
@@ -18,7 +18,8 @@ longer per token than a 32-token one. Three changes and a switch:
   changes parallel-slot decoding, so it is off by default.
 - The 16- and 32-column tiles' dequantize fill is fully unrolled for Q8_0,
   Q4_0 and Q5_0. For K-quants the unrolled fill spills at the 63-register
-  limit and is slower, so they keep the serialized loop. The 64-column tile
+  limit and is slower, so they keep the serialized loop (the unrolled
+  variants are built only for Q8_0, Q4_0 and Q5_0). The 64-column tile
   (used above 32 columns only with GGML_CUDA_KEPLER_PP=gemm or a higher
   GGML_CUDA_KEPLER_PP_MAX_N) keeps its two-way unrolled loop for every type:
   unrolled further it spills on sm_30. The 0008
@@ -48,7 +49,7 @@ GGML_CUDA_KEPLER_PP_FILL=0|1|8 [1], GGML_CUDA_PAD_FLAT=0|1 [0].
  2 files changed, 175 insertions(+), 57 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
-index 9def07f..7923ecc 100644
+index 9def07f..8994462 100644
 --- a/ggml/src/ggml-cuda/mmgk.cu
 +++ b/ggml/src/ggml-cuda/mmgk.cu
 @@ -210,20 +210,24 @@ void mmgk_wide(const char * __restrict__ src0, const float * __restrict__ src1,
@@ -321,16 +322,16 @@ index 9def07f..7923ecc 100644
                  mmgk_trace(type, "mmgk_wide16", M, K, N);
              }
 +        } else if (N <= 16 && n16 == 1) {
-+            if (fu8_small) mmgk_tiled64xn<type, 16, 8><<<grid_tiled16, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            if (fu8_small) mmgk_tiled64xn<type, 16, simple_type ? 8 : 1><<<grid_tiled16, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
 +            else     mmgk_tiled64xn<type, 16, 1><<<grid_tiled16, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
-+            mmgk_trace(type, fu8_small ? "mmgk_tiled16_fu8" : "mmgk_tiled16", M, K, N);
++            mmgk_trace(type, (simple_type && fu8_small) ? "mmgk_tiled16_fu8" : "mmgk_tiled16", M, K, N);
          } else if (N <= 32) {
 -            mmgk_tiled64x32<type><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(src0_data, src1_data, dst_data, M, K, N,
 -                s01, s02, s03, s11, s12, s13, s1, s2, s3, ne2, r2, r3);
 -            mmgk_trace(type, "mmgk_tiled32", M, K, N);
-+            if (fu8_small) mmgk_tiled64xn<type, 32, 8><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
++            if (fu8_small) mmgk_tiled64xn<type, 32, simple_type ? 8 : 1><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
 +            else     mmgk_tiled64xn<type, 32, 1><<<grid_tiled32, block_tiled32, 0, ctx.stream()>>>(MMGK_ARGS);
-+            mmgk_trace(type, fu8_small ? "mmgk_tiled32_fu8" : "mmgk_tiled32", M, K, N);
++            mmgk_trace(type, (simple_type && fu8_small) ? "mmgk_tiled32_fu8" : "mmgk_tiled32", M, K, N);
          } else if (M >= 65536 && N >= 33 && use_kepler_bounded_projection()) {
              // Keep the physical microbatch and FP32 dot product intact.
              // Bound each dispatch of the large all-token vocabulary projection.
