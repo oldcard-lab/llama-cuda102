@@ -50,7 +50,11 @@
     {
       "file": "0012-cuda-CONV_2D-as-im2col-cuBLAS-SGEMM-below-Maxwell.patch",
       "sha256": "f0289bb8c5bd65463cbd8136348fc030b280a03f78caecce3bf1059a9f94a6ab"
+    },
+    {
+      "file": "0013-cuda-Kepler-softmax-blocks-and-a-per-type-prompt-GEM.patch",
+      "sha256": "396406d0887558d0d34847969a54e48e243193fd7c241fb9b978eb0fea9afc91"
     }
   ],
-  "tree": "e4e8776b1bc3dcead1b2b153b30447941b6b9725"
+  "tree": "aefc6f5dde74dcf73dbd6eed40ae931808650125"
 }

@@ -1,0 +1,134 @@
+From 5b790e4f05a3290b4be905d4e3db437f179efc81 Mon Sep 17 00:00:00 2001
+From: oldcard-lab <oldcard-lab@localhost>
+Date: Mon, 14 Dec 2026 01:30:34 +0000
+Subject: [PATCH] cuda: Kepler softmax blocks and a per-type prompt-GEMM limit
+
+Two small Kepler changes measured as A/B on a GTX 650 Ti.
+
+Softmax: below Maxwell, softmax rows longer than the block run with a
+fixed block of 128 threads (16 rows in flight per Kepler SM) instead of one
+block of up to 1024 threads per row, as long as four such blocks fit the
+SM's shared memory (rows up to about 3000 columns); longer rows keep the
+upstream launch. Each thread sums several columns before the block
+reduction, so a row sum can differ from upstream by ordinary FP32
+summation-order rounding. GGML_CUDA_KEPLER_SMAX_BS=128|256|512 picks the
+block; any other value restores the upstream launch. A vision encoder
+(LFM2.5-VL-450M) encodes an image tile 6% faster with identical output.
+
+Prompt GEMM limit: with GGML_CUDA_KEPLER_PP_MAX_N unset, the Kepler prompt
+GEMM now takes up to 48 columns for Q8_0, Q4_0 and Q5_0 (its 64-column tile
+was 3-16% faster than cuBLAS at 33-48 columns for these types) and stays at
+32 for every other type, where the tile is slower. A set value still applies
+to every type. Qwen3-0.6B Q8_0: 40-token prompt passes +7%, 48-token +3.5%;
+Q4_K_M unchanged.
+
+test-backend-ops SOFT_MAX 214/214 and MUL_MAT 2436/2436; decode and batched
+perplexity unchanged.
+---
+ ggml/src/ggml-cuda/mmgk.cu    | 19 +++++++++++++++++--
+ ggml/src/ggml-cuda/softmax.cu | 35 ++++++++++++++++++++++++++++++++++-
+ 2 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmgk.cu b/ggml/src/ggml-cuda/mmgk.cu
+index 8994462..7d4acc5 100644
+--- a/ggml/src/ggml-cuda/mmgk.cu
++++ b/ggml/src/ggml-cuda/mmgk.cu
+@@ -419,10 +419,13 @@ static bool ggml_cuda_mmgk_shape_supported(const ggml_tensor * src0, const ggml_
+ #define MMGK_DEFAULT_N16 1
+ #endif
+ 
++// -1 when GGML_CUDA_KEPLER_PP_MAX_N is unset: then the limit is per type (mmgk_pp_max_n_for). An empty value
++// keeps the previous fixed 32.
+ static int64_t mmgk_pp_max_n() {
+     static const int64_t max_n = []() {
+         const char * env = std::getenv("GGML_CUDA_KEPLER_PP_MAX_N");
+-        if (env == nullptr || env[0] == '\0') return int64_t(32);
++        if (env == nullptr) return int64_t(-1);
++        if (env[0] == '\0') return int64_t(32);
+         char * end = nullptr;
+         errno = 0;
+         const long long value = std::strtoll(env, &end, 10);
+@@ -435,6 +438,16 @@ static int64_t mmgk_pp_max_n() {
+     return max_n;
+ }
+ 
++// Default column limit by weight type (GTX 650 Ti, llama-bench -ub 128): the 64-column tile gains 3-16% at 33-48
++// columns for the 32-weight types Q8_0/Q4_0/Q5_0 and loses above 48; for K-quants it loses 20-25% above 32.
++static int64_t mmgk_pp_max_n_for(const ggml_type type) {
++    const int64_t env = mmgk_pp_max_n();
++    if (env >= 0) {
++        return env;
++    }
++    return (type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q4_0 || type == GGML_TYPE_Q5_0) ? 48 : 32;
++}
++
+ static bool use_kepler_bounded_projection() {
+     static const bool enabled = []() { const char * v = getenv("GGML_CUDA_KEPLER_BOUNDED_PROJECTION"); return v && v[0] == '1' && v[1] == 0; }();
+     return enabled;
+@@ -509,7 +522,9 @@ bool ggml_cuda_should_use_mmgk(const ggml_tensor * src0, const ggml_tensor * src
+     if (std::strcmp(mode, "cublas") == 0 || std::strcmp(mode, "chunk") == 0 || std::strcmp(mode, "pad") == 0 || std::strcmp(mode, "off") == 0) return false;
+     const int64_t n = src1->ne[1];
+     if (n < mmgk_pp_min_n()) return false;
+-    return std::strcmp(mode, "gemm") == 0 || mmgk_pp_max_n() <= 0 || n <= mmgk_pp_max_n();
++    if (std::strcmp(mode, "gemm") == 0) return true;  // forced: the limit is not read
++    const int64_t max_n = mmgk_pp_max_n_for(src0->type);
++    return max_n == 0 || n <= max_n;
+ #endif
+ }
+ 
+diff --git a/ggml/src/ggml-cuda/softmax.cu b/ggml/src/ggml-cuda/softmax.cu
+index 43f0578..21720a2 100644
+--- a/ggml/src/ggml-cuda/softmax.cu
++++ b/ggml/src/ggml-cuda/softmax.cu
+@@ -287,6 +287,27 @@ static __global__ void soft_max_back_f32(
+     }
+ }
+ 
++// Kepler and Fermi: fixed-size blocks for long rows, so several rows share an SM (see soft_max_f32_cuda).
++template <int block, typename T>
++static void launch_soft_max_kepler(const float * x, const T * mask, const float * sinks, float * dst,
++                                  const soft_max_params & p, cudaStream_t stream, dim3 block_nums, size_t nbytes_shared,
++                                  size_t smpbo) {
++    CUDA_SET_SHARED_MEMORY_LIMIT((soft_max_f32<true, 0, block, T>), smpbo);
++    soft_max_f32<true, 0, block><<<block_nums, dim3(block, 1, 1), nbytes_shared, stream>>>(x, mask, sinks, dst, p);
++}
++
++static int ggml_cuda_kepler_smax_block() {
++    static const int bs = [] {
++        const char * e = getenv("GGML_CUDA_KEPLER_SMAX_BS");
++        if (e == nullptr)          return 128;
++        if (strcmp(e, "128") == 0) return 128;
++        if (strcmp(e, "256") == 0) return 256;
++        if (strcmp(e, "512") == 0) return 512;
++        return 0;  // "0" and anything else: upstream
++    }();
++    return bs;
++}
++
+ template<int... Ns, typename T>
+ static void launch_soft_max_kernels(const float * x, const T * mask, const float * sinks, float * dst,
+                              const soft_max_params & p, cudaStream_t stream, dim3 block_dims, dim3 block_nums, size_t nbytes_shared)
+@@ -358,7 +379,19 @@ static void soft_max_f32_cuda(const float *                                x,
+     const size_t smpbo = ggml_cuda_info().devices[id].smpbo;
+ 
+ 
+-    if (nbytes_shared <= smpbo) {
++    // Kepler (2048 threads, 16 blocks per SM) and Fermi (1536, 8): a 1024-thread block per row runs one or two rows
++    // per SM at a time. Long rows use a fixed smaller block instead (same kernel; each thread sums more columns before the block
++    // reduction, so the row sum may differ from upstream in the last bits).
++    const int fermi_bs = ggml_cuda_info().devices[id].cc >= 200 && ggml_cuda_info().devices[id].cc < 500 /* Fermi, Kepler */ ? ggml_cuda_kepler_smax_block() : 0;
++    // Only while 4 such blocks fit the SM's shared memory (rows up to ~3000 columns): longer rows would run one small
++    // block per SM, slower than upstream (LFM2.5-350M prompt at 8k context -27% in the round-8 A/B).
++    if (4*nbytes_shared <= smpbo && fermi_bs != 0 && ncols_x > fermi_bs) {
++        switch (fermi_bs) {
++            case 256: launch_soft_max_kepler<256>(x, mask, sinks, dst, params, stream, block_nums, nbytes_shared, smpbo); break;
++            case 512: launch_soft_max_kepler<512>(x, mask, sinks, dst, params, stream, block_nums, nbytes_shared, smpbo); break;
++            default:  launch_soft_max_kepler<128>(x, mask, sinks, dst, params, stream, block_nums, nbytes_shared, smpbo); break;
++        }
++    } else if (nbytes_shared <= smpbo) {
+         launch_soft_max_kernels<32, 64, 128, 256, 512, 1024, 2048, 4096>(x, mask, sinks, dst, params, stream, block_dims, block_nums, nbytes_shared);
+     } else {
+         #if defined(GGML_USE_HIP) || CUDART_VERSION > 8000
+-- 
+2.53.0
+
